@@ -412,6 +412,13 @@ export function createCheckCommand(): Command {
           const exitCode = hasDriftsAboveThreshold(drifts, failOn) ? 1 : 0;
           const format = options.format as OutputFormat;
 
+          // Same order as the project route: the preview comes before --format.
+          if (options.previewComment) {
+            console.log(generatePRCommentPreview(drifts, summary));
+            flushAndExit(exitCode);
+            return;
+          }
+
           if (format === "ai-feedback") {
             console.log(formatAiFeedback(drifts, exitCode, summary));
             flushAndExit(exitCode);
