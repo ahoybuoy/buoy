@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { ensureBuoyDirSync } from '@buoy-design/core';
 
 export interface HistoryEntry {
   timestamp: string;
@@ -23,8 +24,7 @@ export function loadHistory(cwd: string): HistoryEntry[] {
 }
 
 export function saveHistory(cwd: string, entry: HistoryEntry): void {
-  const dir = join(cwd, '.buoy');
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  const dir = ensureBuoyDirSync(cwd);
   const history = loadHistory(cwd);
   history.push(entry);
   if (history.length > MAX_ENTRIES) history.splice(0, history.length - MAX_ENTRIES);

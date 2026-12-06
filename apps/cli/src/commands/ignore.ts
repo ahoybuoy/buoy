@@ -1,7 +1,8 @@
 import { Command } from "commander";
-import { readFile, writeFile, mkdir } from "fs/promises";
+import { readFile, writeFile } from "fs/promises";
 import { existsSync } from "fs";
 import { join, dirname } from "path";
+import { ensureBuoyDir } from "@buoy-design/core";
 import { createHash } from "node:crypto";
 import { loadConfig } from "../config/loader.js";
 import { DriftAnalysisService } from "../services/drift-analysis.js";
@@ -82,12 +83,9 @@ export async function saveIgnoreList(
   projectRoot: string = process.cwd(),
 ): Promise<void> {
   const ignorePath = getIgnorePath(projectRoot);
-  const ignoreDir = dirname(ignorePath);
 
-  // Ensure directory exists
-  if (!existsSync(ignoreDir)) {
-    await mkdir(ignoreDir, { recursive: true });
-  }
+  // Ensure .buoy/ exists; its .gitignore leaves ignore.json for the team to commit.
+  await ensureBuoyDir(projectRoot);
 
   await writeFile(ignorePath, JSON.stringify(ignoreList, null, 2), "utf-8");
 }
@@ -280,7 +278,7 @@ export function createIgnoreCommand(): Command {
           "Future drift checks will only show NEW issues not in this ignore list.",
         );
         info(
-          "Tip: Add .buoy/ to .gitignore or commit it to share with your team.",
+          "Tip: commit .buoy/ignore.json to share it with your team (Buoy's caches in .buoy/ are already git-ignored).",
         );
       } catch (err) {
         spin.stop();
