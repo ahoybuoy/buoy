@@ -3,6 +3,7 @@ import { basename, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { glob } from 'glob';
+import { isVendoredPath } from '@buoy-design/core';
 import { detectFrameworks, type DetectedFramework } from '../detect/frameworks.js';
 import type { BuoyConfig } from './schema.js';
 
@@ -558,8 +559,10 @@ export async function findTokenFiles(projectRoot: string): Promise<string[]> {
     }
   }
 
-  // Deduplicate
-  return [...new Set(found)];
+  // Deduplicate. Libraries copied into the repo (Font Awesome, CKEditor's
+  // sample under assets/vendor/) and minified bundles are not the project's
+  // tokens; they filled Lambgoat's type scale with --fa-font-duotone-thin.
+  return [...new Set(found)].filter((file) => !isVendoredPath(file));
 }
 
 /**

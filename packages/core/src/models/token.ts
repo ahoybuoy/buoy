@@ -127,6 +127,8 @@ export const TokenMetadataSchema = z.object({
    * a token that is white only in light mode does not.
    */
   alternateValues: z.array(z.unknown()).optional(),
+  /** Other files that define this token with the same value (kept once). */
+  alsoDefinedIn: z.array(z.string()).optional(),
 });
 
 // Main Token schema

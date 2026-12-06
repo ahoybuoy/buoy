@@ -15,7 +15,7 @@ import type {
   CssTokenSource,
   TypeScriptTokenSource,
 } from "@buoy-design/core";
-import { createTokenId } from "@buoy-design/core";
+import { createTokenId, isVendoredPath } from "@buoy-design/core";
 import { glob } from "glob";
 import { readFile } from "fs/promises";
 import { relative, extname } from "path";
@@ -29,6 +29,11 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
   async scan(): Promise<ScanResult<DesignToken>> {
     const startTime = Date.now();
     const tokenMap = new Map<string, DesignToken>(); // Dedupe by ID
+    // The same CSS custom property or Sass variable with the same value in
+    // several stylesheets (a stylesheet and its bundle, a theme copied into
+    // two apps) is one token, not two. Only stylesheet names are global;
+    // JSON and TypeScript token names are scoped to their file or type.
+    const byNameAndValue = new Map<string, DesignToken>();
     const errors: ScanError[] = [];
     const scannedFiles = new Set<string>();
     const cache = this.config.cache;
@@ -42,6 +47,15 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
       for (const token of newTokens) {
         const existing = tokenMap.get(token.id);
         if (!existing) {
+          const global = token.source.type === "css" || token.source.type === "scss";
+          const key = `${token.category}\u0000${token.name}\u0000${JSON.stringify(token.value)}`;
+          const twin = global ? byNameAndValue.get(key) : undefined;
+          const path = "path" in token.source ? token.source.path : undefined;
+          if (twin) {
+            if (path) twin.metadata = { ...twin.metadata, alsoDefinedIn: [...(twin.metadata.alsoDefinedIn ?? []), path] };
+            continue;
+          }
+          if (global) byNameAndValue.set(key, token);
           tokenMap.set(token.id, token);
           continue;
         }
@@ -82,7 +96,7 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
       // Also discover CSS/SCSS files with custom properties that weren't
       // in the explicit list. This catches token files the config missed
       // (e.g., root-level design-tokens.css not listed in config).
-      const additionalCssFiles = await this.discoverCssTokenFiles();
+      const additionalCssFiles = (await this.discoverCssTokenFiles()).filter((f) => !this.isVendored(f));
       for (const cssFile of additionalCssFiles) {
         if (!filesToScan.includes(cssFile)) {
           filesToScan.push(cssFile);
@@ -99,7 +113,7 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
           "Falling back to auto-discovery of token files."
         );
       }
-      const defaultFiles = await this.findDefaultTokenFiles();
+      const defaultFiles = (await this.findDefaultTokenFiles()).filter((f) => !this.isVendored(f));
       filesToScan = [...new Set([...filesToScan, ...defaultFiles])];
     }
 
@@ -205,6 +219,14 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
 
   getSourceType(): string {
     return "tokens";
+  }
+
+  /**
+   * Font Awesome under assets/vendor/, wwwroot/lib/ and *.min.css bundles are
+   * skipped when files are discovered. A file the config names is scanned.
+   */
+  private isVendored(absPath: string): boolean {
+    return isVendoredPath(relative(this.config.projectRoot, absPath));
   }
 
   private async findTokenFiles(patterns: string[]): Promise<string[]> {
