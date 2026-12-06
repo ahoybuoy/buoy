@@ -88,7 +88,10 @@ describe("show all on a terminal (Lambgoat)", () => {
       "Most hardcoded values",
       "  src/Lambgoat.Web/wwwroot/css/home-redesign.css  18",
       "",
-      "New this week: 2 colors no commit before 2026-11-28 used: #d77d00, #292929",
+      // Was "no commit before 2026-11-28 used", which claims more than one
+      // snapshot shows: a colour dropped earlier and brought back is listed
+      // too (CodeRabbit on #51).
+      "New this week: 2 colors the code did not use on 2026-11-28: #d77d00, #292929",
       "",
       "Next: 368 hardcoded values across your components — high density.",
       "",
