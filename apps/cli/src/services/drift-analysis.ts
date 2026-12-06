@@ -79,11 +79,23 @@ export function withoutDeliberateValues(component: Component, judge: IntentJudge
   const values = component.metadata.hardcodedValues;
   const path = "path" in component.source ? component.source.path : undefined;
   if (!values?.length || !path) return component;
-  const kept = values.filter((v) => {
-    const line = lineOfLocation(v.location);
-    return line === null || !judge.skip(path, line, { property: v.property, value: v.value });
+  // Judge every place the value is written: the first and each repeat
+  // (alsoAt). A repeat can be explained, or the only one in --staged scope.
+  let changed = false;
+  const kept = values.flatMap((v) => {
+    const written = [v.location, ...(v.alsoAt ?? [])];
+    const counted = written.filter((location) => {
+      const line = lineOfLocation(location);
+      return line === null || !judge.skip(path, line, { property: v.property, value: v.value });
+    });
+    if (counted.length === written.length) return [v];
+    changed = true;
+    if (counted.length === 0) return [];
+    const [location, ...alsoAt] = counted as [string, ...string[]];
+    const { alsoAt: _previous, ...rest } = v;
+    return [{ ...rest, location, ...(alsoAt.length ? { alsoAt } : {}) }];
   });
-  if (kept.length === values.length) return component;
+  if (!changed) return component;
   return { ...component, metadata: { ...component.metadata, hardcodedValues: kept.length ? kept : undefined } };
 }
 

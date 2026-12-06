@@ -9,32 +9,7 @@
  */
 import type { DriftSignal, HealthMetrics } from "@buoy-design/core";
 import { countFindings, countHardcodedValues, valuesInDrift } from "@buoy-design/core";
-
-// Known vendored shadcn/ui component filenames
-const VENDORED_SHADCN_FILES = new Set([
-  'dropdown-menu', 'sidebar', 'menubar', 'select', 'sheet',
-  'dialog', 'popover', 'tooltip', 'accordion', 'alert-dialog',
-  'command', 'context-menu', 'navigation-menu', 'hover-card',
-  'radio-group', 'toggle-group', 'tabs', 'scroll-area',
-  'separator', 'slider', 'switch', 'textarea', 'toast',
-  'toaster', 'sonner', 'carousel', 'chart', 'drawer',
-  'input-otp', 'resizable', 'pagination', 'breadcrumb',
-  'collapsible', 'aspect-ratio', 'avatar', 'badge',
-  'calendar', 'card', 'checkbox', 'form', 'input', 'label',
-  'progress', 'skeleton', 'table', 'toggle', 'button',
-]);
-
-function isVendoredShadcnFile(filePath: string): boolean {
-  // Extract basename without extension
-  const basename = (filePath.split('/').pop() || '').replace(/\.(tsx|jsx|ts|js)$/, '');
-  if (!VENDORED_SHADCN_FILES.has(basename)) return false;
-
-  // Match on any UI-related directory path (not just components/ui/)
-  // Catches: src/ui/, src/primitives/, src/ds/components/, src/libs/ui/,
-  // registry/new-york/ui/, packages/ui/src/components/, etc.
-  return /\/(ui|primitives|registry|ds)\b/.test(filePath)
-    || /\/components\//.test(filePath);
-}
+import { isVendoredFile } from "./vendored.js";
 
 /** Files a team edits by hand to style UI: components and their stylesheets. */
 function isUiSourceFile(filePath: string): boolean {
@@ -79,7 +54,7 @@ function colorOccurrences(d: DriftSignal): string[] {
  * Extract rich suggestion context from drift signals for better health suggestions.
  * Counts are values (one per occurrence), the same unit as hardcodedValueCount.
  */
-export function computeRichSuggestionContext(drifts: DriftSignal[]): {
+export function computeRichSuggestionContext(drifts: DriftSignal[], uiDirs: readonly string[] = []): {
   topHardcodedColor?: { value: string; count: number };
   vendoredDriftCount: number;
   worstFile?: { path: string; issueCount: number };
@@ -97,7 +72,9 @@ export function computeRichSuggestionContext(drifts: DriftSignal[]): {
     ? { value: topColorEntry[0], count: topColorEntry[1] }
     : undefined;
 
-  // Find file with most findings, separating vendored shadcn files
+  // Find file with most findings, separating shadcn/ui files the repo's
+  // components.json confirms (vendored.ts). DriftAnalysisService sets those
+  // aside before this runs, so with no uiDirs nothing here is vendored.
   let vendoredDriftCount = 0;
   const userFileCounts = new Map<string, number>();
   for (const d of drifts) {
@@ -107,7 +84,7 @@ export function computeRichSuggestionContext(drifts: DriftSignal[]): {
     if (!file) continue;
 
     // Filter vendored files for ALL drift types (not just hardcoded-value)
-    if (isVendoredShadcnFile(file)) {
+    if (isVendoredFile(file, uiDirs)) {
       if (d.type === "hardcoded-value") vendoredDriftCount += valuesInDrift(d);
       continue;
     }
@@ -149,9 +126,14 @@ export type DriftHealthCounts = Omit<
   "componentCount" | "tokenCount" | "hasUtilityFramework" | "hasDesignSystemLibrary" | "notedCount" | "detectedFrameworkNames"
 >;
 
-export function driftHealthCounts(drifts: DriftSignal[]): DriftHealthCounts {
+/**
+ * `uiDirs`: the shadcn/ui folders components.json names (shadcnUiDirs), for
+ * drifts that have not been through setAsideVendored. Only files there count
+ * as the library's; a team's own components/forms/input.tsx never does.
+ */
+export function driftHealthCounts(drifts: DriftSignal[], options: { uiDirs?: readonly string[] } = {}): DriftHealthCounts {
   const count = (type: DriftSignal["type"]) => drifts.filter((d) => d.type === type).length;
-  const richContext = computeRichSuggestionContext(drifts);
+  const richContext = computeRichSuggestionContext(drifts, options.uiDirs ?? []);
 
   // Files holding more than two hardcoded values
   const fileValueCounts = new Map<string, number>();
@@ -168,9 +150,9 @@ export function driftHealthCounts(drifts: DriftSignal[]): DriftHealthCounts {
     criticalCount: drifts.filter((d) => d.severity === "critical").length,
     accessibilityConflictCount: count("accessibility-conflict"),
     colorContrastCount: count("color-contrast"),
-    // Values in vendored shadcn files are the library's: out of the total,
-    // as they are out of the user's hardcoded count (hardcodedValueCount -
-    // vendoredDriftCount in the score).
+    // Values in confirmed shadcn/ui files are the library's: out of the
+    // total, as they are out of the user's hardcoded count
+    // (hardcodedValueCount - vendoredDriftCount in the score).
     totalDriftCount: Math.max(0, countFindings(drifts) - richContext.vendoredDriftCount),
     unusedComponentCount: count("unused-component"),
     repeatedPatternCount: count("repeated-pattern"),

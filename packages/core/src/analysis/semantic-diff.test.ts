@@ -202,6 +202,8 @@ describe("SemanticDiffEngine", () => {
         const result = engine.analyzeComponents(components, {});
         const colour = result.drifts.find((d) => d.type === "hardcoded-value" && d.message.includes("color"))!;
         expect(colour.details.affectedFiles).toEqual(["color: #123456 (line 3)", "color: #123456 (line 7)"]);
+        // The message counts the same writes; the value list stays one per value.
+        expect(colour.message).toBe('Component "Status" has 2 hardcoded colors: #123456');
         expect(countHardcodedValues(result.drifts.filter((d) => d.type === "hardcoded-value"))).toBe(3);
       });
 

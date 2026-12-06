@@ -49,6 +49,26 @@ describe('AngularComponentScanner', () => {
     vol.reset();
   });
 
+  describe('repeated template values', () => {
+    it('keeps every place a value is written', async () => {
+      vol.fromJSON({
+        '/project/src/status.component.ts': `import { Component } from '@angular/core';
+
+@Component({
+  selector: 'app-status',
+  template: '<span style="color: #123456">Open</span><span style="color: #123456">Closed</span>'
+})
+export class StatusComponent {}
+`,
+      });
+      const scanner = new AngularComponentScanner({ projectRoot: '/project', include: ['src/**/*.component.ts'] });
+      const result = await scanner.scan();
+      const values = (result.items[0]!.metadata.hardcodedValues || []).filter((v) => v.value === '#123456');
+      expect(values).toHaveLength(1);
+      expect([values[0]!.location, ...(values[0]!.alsoAt ?? [])]).toHaveLength(2);
+    });
+  });
+
   describe('component detection', () => {
     it('detects Angular components with @Component decorator', async () => {
       vol.fromJSON({

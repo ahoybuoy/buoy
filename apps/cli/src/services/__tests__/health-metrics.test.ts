@@ -77,13 +77,24 @@ describe("health metrics count values, not drift signals", () => {
     expect(counts.topHardcodedColor).toEqual({ value: "#123456", count: 2 });
   });
 
-  it("leaves vendored shadcn values out of the total, as out of the user's count", () => {
-    const counts = driftHealthCounts([
-      valueDrift("src/components/ui/forms/select.tsx:9", ["color: #fff (line 9)", "color: #000 (line 10)"]),
+  it("sets aside only files vendored.ts confirms as shadcn/ui; a team's own components count", () => {
+    const drifts = [
+      // The team's own nested component named like a shadcn one: theirs.
+      valueDrift("src/components/forms/input.tsx:9", ["color: #fff (line 9)", "color: #000 (line 10)"]),
+      valueDrift("src/components/ui/forms/select.tsx:9", ["color: #fff (line 9)"]),
+      // Under the ui folder components.json names: the library's.
+      valueDrift("src/components/ui/select.tsx:4", ["color: #eee (line 4)", "color: #ddd (line 5)"]),
       valueDrift("src/app/page.tsx:3", ["color: #111 (line 3)"]),
-    ]);
+    ];
+    // d3e3b20 took the first two out of the total by their names alone.
+    const counts = driftHealthCounts(drifts, { uiDirs: ["src/components/ui/"] });
     expect(counts.vendoredDriftCount).toBe(2);
-    expect(counts.hardcodedValueCount - counts.vendoredDriftCount!).toBe(1);
-    expect(counts.totalDriftCount).toBe(1);
+    expect(counts.hardcodedValueCount).toBe(6);
+    expect(counts.totalDriftCount).toBe(4);
+    expect(counts.worstFile).toEqual({ path: "src/components/forms/input.tsx", issueCount: 2 });
+    // Without a components.json nothing is the library's.
+    const none = driftHealthCounts(drifts);
+    expect(none.vendoredDriftCount).toBe(0);
+    expect(none.totalDriftCount).toBe(6);
   });
 });

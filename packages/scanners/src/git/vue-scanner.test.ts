@@ -47,6 +47,26 @@ describe('VueComponentScanner', () => {
     vol.reset();
   });
 
+  describe('repeated template values', () => {
+    it('keeps every place a value is written', async () => {
+      vol.fromJSON({
+        '/project/src/Status.vue': `<template>
+  <div>
+    <span style="color: #123456">Open</span>
+    <span style="color: #123456">Closed</span>
+  </div>
+</template>
+<script setup lang="ts"></script>
+`,
+      });
+      const scanner = new VueComponentScanner({ projectRoot: '/project', include: ['src/**/*.vue'] });
+      const result = await scanner.scan();
+      const values = (result.items[0]!.metadata.hardcodedValues || []).filter((v) => v.value === '#123456');
+      expect(values).toHaveLength(1);
+      expect([values[0]!.location, ...(values[0]!.alsoAt ?? [])]).toHaveLength(2);
+    });
+  });
+
   describe('component detection', () => {
     it('detects Vue SFC components', async () => {
       vol.fromJSON({

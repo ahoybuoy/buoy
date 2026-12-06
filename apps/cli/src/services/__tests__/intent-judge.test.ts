@@ -88,6 +88,35 @@ describe("withoutDeliberateValues", () => {
     expect(component.metadata.hardcodedValues).toHaveLength(2);
   });
 
+  it("judges every place a repeated value is written, not just the first", () => {
+    // Two spans set the same colour; only the second is explained.
+    const dir = repo({ "Status.tsx": [
+      "export const Status = () => (<>",
+      "  <span style={{ color: '#123456' }}>Open</span>",
+      "  // brand partner colour, must match their logo",
+      "  <span style={{ color: '#123456' }}>Closed</span>",
+      "  <span style={{ color: '#123456' }}>Held</span>",
+      "</>);",
+    ].join("\n") });
+    const component = (location: string, alsoAt: string[]) => ({
+      id: "c", name: "Status", source: { type: "react", path: "Status.tsx", exportName: "Status" },
+      props: [], variants: [], tokens: [], dependencies: [],
+      metadata: { hardcodedValues: [{ type: "color", value: "#123456", property: "color", location, alsoAt }] },
+    }) as unknown as Component;
+
+    const judged = withoutDeliberateValues(component("line 2", ["line 4", "line 5"]), new IntentJudge(dir, { history: false }));
+    expect(judged.metadata.hardcodedValues).toEqual([
+      { type: "color", value: "#123456", property: "color", location: "line 2", alsoAt: ["line 5"] },
+    ]);
+
+    // --staged with only line 5 changed: the first write is out of scope,
+    // the repeat on line 5 is not, so it stays (it used to go with the first).
+    const staged = new IntentJudge(dir, { history: false, scope: new Map([["Status.tsx", new Set([5])]]) });
+    expect(withoutDeliberateValues(component("line 2", ["line 4", "line 5"]), staged).metadata.hardcodedValues).toEqual([
+      { type: "color", value: "#123456", property: "color", location: "line 5" },
+    ]);
+  });
+
   it("parses the location formats scanners write", () => {
     expect(lineOfLocation("line 12")).toBe(12);
     expect(lineOfLocation("src/a.tsx:12")).toBe(12);

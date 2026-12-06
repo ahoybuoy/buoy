@@ -622,8 +622,11 @@ export class SemanticDiffEngine {
     const hardcoded = component.metadata.hardcodedValues!.filter((h) => isDesignDeclaration(h.property, h.value));
     if (hardcoded.length === 0) return drifts;
 
-    const colorCount = hardcoded.filter((h) => h.type === "color").length;
-    const spacingCount = hardcoded.filter((h) => h.type === "spacing" || h.type === "fontSize").length;
+    // Counted per place written (a repeat in alsoAt is a value of its own),
+    // the same unit as affectedFiles and countHardcodedValues.
+    const written = (h: (typeof hardcoded)[number]) => 1 + (h.alsoAt?.length ?? 0);
+    const colorCount = hardcoded.filter((h) => h.type === "color").reduce((n, h) => n + written(h), 0);
+    const spacingCount = hardcoded.filter((h) => h.type === "spacing" || h.type === "fontSize").reduce((n, h) => n + written(h), 0);
 
     const tokenSuggestions = options.availableTokens
       ? this.generateTokenSuggestions(hardcoded, options.availableTokens)

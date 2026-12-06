@@ -33,6 +33,25 @@ describe('SvelteComponentScanner', () => {
     vol.reset();
   });
 
+  describe('repeated template values', () => {
+    it('keeps every place a value is written', async () => {
+      vol.fromJSON({
+        '/project/src/Status.svelte': `<script lang="ts">
+  export let open = true;
+</script>
+
+<span style="color: #123456">Open</span>
+<span style="color: #123456">Closed</span>
+`,
+      });
+      const scanner = new SvelteComponentScanner({ projectRoot: '/project', include: ['src/**/*.svelte'] });
+      const result = await scanner.scan();
+      const values = (result.items[0]!.metadata.hardcodedValues || []).filter((v) => v.value === '#123456');
+      expect(values).toHaveLength(1);
+      expect([values[0]!.location, ...(values[0]!.alsoAt ?? [])]).toHaveLength(2);
+    });
+  });
+
   describe('component detection', () => {
     it('detects Svelte components', async () => {
       vol.fromJSON({

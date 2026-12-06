@@ -1471,12 +1471,17 @@ export class VueComponentScanner extends SignalAwareScanner<Component, VueScanne
       }
     }
 
-    // Deduplicate by property:value
-    const seen = new Set<string>();
+    // Deduplicate by property:value, keeping where each repeat was written
+    // (two <span style="color: #123456"> are two hardcoded values).
+    const seen = new Map<string, HardcodedValue>();
     return hardcoded.filter((h) => {
       const key = `${h.property}:${h.value}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
+      const kept = seen.get(key);
+      if (kept) {
+        (kept.alsoAt ??= []).push(h.location);
+        return false;
+      }
+      seen.set(key, h);
       return true;
     });
   }

@@ -1306,7 +1306,7 @@ export class ReactComponentScanner extends SignalAwareScanner<
       const kept = seen.get(key);
       if (kept) {
         if (h.elements?.length) kept.elements = [...new Set([...(kept.elements ?? []), ...h.elements])];
-        kept.alsoAt = [...(kept.alsoAt ?? []), h.location];
+        (kept.alsoAt ??= []).push(h.location);
         return false;
       }
       seen.set(key, h);
