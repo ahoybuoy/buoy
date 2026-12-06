@@ -31,7 +31,7 @@ import {
 import { ScanOrchestrator } from "../scan/orchestrator.js";
 import { committedColorFiles, countBySeverity, formatCheckReport } from "../services/check-report.js";
 import { isCheckedStylesheet } from "../services/stylesheet-drift.js";
-import { calculateHealthScorePillar } from "@buoy-design/core";
+import { calculateHealthScorePillar, designValueTokens } from "@buoy-design/core";
 import { gatherHealthMetrics } from "./show.js";
 
 /**
@@ -585,7 +585,7 @@ export function createCheckCommand(): Command {
               })),
               sources: [], // TODO: detect intent sources
               driftSignals,
-              maturityScore: calculateMaturityScore(scanResults.tokens.length, drifts.length),
+              maturityScore: calculateMaturityScore(designValueTokens(scanResults.tokens).length, drifts.length),
             };
 
             const reportResult = await submitScanReport(reportInput);

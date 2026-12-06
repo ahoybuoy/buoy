@@ -35,7 +35,7 @@ import { classifyCheckInput, runSingleSourceOrRemoteCheck } from "../services/re
 import { saveHistory, getLastScore } from "../services/scan-history.js";
 import { withOptionalCache, type ScanCache } from "@buoy-design/scanners";
 import type { DriftSignal, Severity } from "@buoy-design/core";
-import { countHardcodedValues, valueTokenCount } from "@buoy-design/core";
+import { countHardcodedValues, designValueTokens } from "@buoy-design/core";
 import { formatUpgradeHint } from "../utils/upgrade-hints.js";
 import { calculateHealthScorePillar, type HealthMetrics, type HealthScoreResult, DriftAggregator } from "@buoy-design/core";
 import type { BuoyConfig } from "../config/schema.js";
@@ -1754,8 +1754,7 @@ export function createShowCommand(): Command {
         const healthMetrics: HealthMetrics = {
           ...driftHealthCounts(drifts),
           componentCount: scanResult.components.length,
-          tokenCount: scanResult.tokens.length,
-          valueTokenCount: valueTokenCount(scanResult.tokens),
+          tokenCount: designValueTokens(scanResult.tokens).length,
           hasUtilityFramework: detected.some(f => UTILITY_FRAMEWORK_NAMES.includes(f.name))
             || detected.some(f => DS_WITH_STYLING.includes(f.name)),
           hasDesignSystemLibrary: detected.some(f => DS_LIBRARY_NAMES.includes(f.name)),
@@ -2001,8 +2000,7 @@ export async function gatherHealthMetrics(
   const metrics: HealthMetrics = {
     ...driftHealthCounts(drifts),
     componentCount: scanResult.components.length,
-    tokenCount: scanResult.tokens.length,
-    valueTokenCount: valueTokenCount(scanResult.tokens),
+    tokenCount: designValueTokens(scanResult.tokens).length,
     hasUtilityFramework,
     hasDesignSystemLibrary,
     notedCount: driftResult.noted.length,

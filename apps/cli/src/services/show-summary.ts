@@ -8,7 +8,7 @@
  * where it is concentrated, and which colors are new this week.
  */
 import { execFileSync } from "node:child_process";
-import type { DesignToken, DriftSignal } from "@buoy-design/core";
+import { designValueTokens, type DesignToken, type DriftSignal } from "@buoy-design/core";
 import {
   committedColorFiles,
   isColorValue,
@@ -73,6 +73,9 @@ function distinct(findings: ValueFinding[]): number {
 
 export function formatShowSummary(input: ShowSummaryInput): string[] {
   const findings = valueFindings(input.drifts);
+  // Union members that name a choice (`type Status = 'open' | 'closed'`)
+  // stay in the scan but are not design tokens.
+  const tokenCount = designValueTokens(input.tokens).length;
   const files = new Map<string, number>();
   for (const f of findings) files.set(f.file, (files.get(f.file) ?? 0) + 1);
   const lines: string[] = [];
@@ -82,7 +85,7 @@ export function formatShowSummary(input: ShowSummaryInput): string[] {
   lines.push(`${input.projectName}${mode}${frameworks}`);
   const score = input.health.score === null ? "no score yet" : `health ${input.health.score}/100 (${input.health.tier})`;
   lines.push(
-    `${plural(input.componentCount, "component")} · ${plural(input.tokens.length, "token")} · ` +
+    `${plural(input.componentCount, "component")} · ${plural(tokenCount, "token")} · ` +
       `${plural(findings.length, "hardcoded value")} in ${plural(files.size, "file")} · ${score}`,
   );
 
@@ -101,7 +104,7 @@ export function formatShowSummary(input: ShowSummaryInput): string[] {
     lines.push(
       covered > 0
         ? `${covered.toLocaleString("en-US")} of the ${plural(findings.length, "hardcoded value")} already ${covered === 1 ? "has" : "have"} a token with the exact value.`
-        : input.tokens.length > 0
+        : tokenCount > 0
           ? "No hardcoded value matches a token exactly."
           : "No design tokens found.",
     );

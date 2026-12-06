@@ -20,7 +20,7 @@ import type { BuoyConfig } from "../config/schema.js";
 import { ScanOrchestrator } from "../scan/orchestrator.js";
 import { consolidateRepeatedPatterns } from "./repeated-patterns.js";
 import { checkStylesheets, stylesheetIssuesToDrifts } from "./stylesheet-drift.js";
-import { getSeverityWeight, classifyFileContext, countHardcodedValues, findStringLiterals, type ExemptFileContext, type NotedValue } from "@buoy-design/core";
+import { getSeverityWeight, classifyFileContext, countHardcodedValues, designValueTokens, findStringLiterals, type ExemptFileContext, type NotedValue } from "@buoy-design/core";
 import { IntentJudge } from "./intent-judge.js";
 import { readFileSync } from "fs";
 import {
@@ -156,7 +156,7 @@ export interface DriftAnalysisResult {
   drifts: DriftSignal[];
   /** Components that were scanned */
   components: Component[];
-  /** Number of tokens found during scan */
+  /** Design tokens found during the scan (designValueTokens: not union members that only name a choice) */
   tokenCount: number;
   /** Tokens found during the scan, used by safe-fix workflows. */
   tokens: DesignToken[];
@@ -829,7 +829,9 @@ export class DriftAnalysisService {
     if (projectInfo.designSystem) {
       detectedNames.add(projectInfo.designSystem.type.toLowerCase());
     }
-    const userTokens = scannedTokens.filter(
+    // Union members that name a choice ('open' in `type Status`) are not
+    // tokens anyone references; "never used" would be noise.
+    const userTokens = designValueTokens(scannedTokens).filter(
       (t) => !isFrameworkInternalToken(t.name, detectedNames),
     );
 
@@ -1092,7 +1094,7 @@ export class DriftAnalysisService {
     return {
       drifts,
       components,
-      tokenCount: scannedTokens.length,
+      tokenCount: designValueTokens(scannedTokens).length,
       tokens: scannedTokens,
       unloadedTokenFiles: unloadedTokenFiles ?? [],
       ignoredCount,

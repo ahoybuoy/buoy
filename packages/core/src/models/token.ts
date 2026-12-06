@@ -129,6 +129,13 @@ export const TokenMetadataSchema = z.object({
   alternateValues: z.array(z.unknown()).optional(),
   /** Other files that define this token with the same value (kept once). */
   alsoDefinedIn: z.array(z.string()).optional(),
+  /**
+   * A member of a union type that names a choice (`'open'` in
+   * `type Status = 'open' | 'closed'`, `'primary'` in a ButtonColor) rather
+   * than holding a design value. Scans keep it; token counts leave it out
+   * (designValueTokens).
+   */
+  nameOnly: z.boolean().optional(),
 });
 
 // Main Token schema
@@ -196,14 +203,67 @@ export function fixedValueTokens<T extends DesignToken>(tokens: T[]): T[] {
   return tokens.filter((token) => (values.get(token.name)?.size ?? 0) <= 1);
 }
 
+// Units a design length, duration, angle or ratio is written in.
+const NUMBER_WITH_UNIT = /^[+-]?(\d+\.?\d*|\.\d+)(px|r?em|%|v(h|w|min|max)|[dls]v[hw]|ch|ex|lh|pt|pc|cm|mm|fr|m?s|deg|rad|grad|turn)?$/i;
+const HEX_COLOR = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const VALUE_FUNCTION = /^(rgba?|hsla?|hwb|(ok)?lab|(ok)?lch|color|color-mix|light-dark|(repeating-)?(linear|radial|conic)-gradient|calc|min|max|clamp|var|env|cubic-bezier|steps)\(.*\)$/i;
+const GENERIC_FONT_FAMILY = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-(serif|sans-serif|monospace|rounded)|emoji|math|fangsong)$/i;
+// Words that sit between values in a shadow or border shorthand.
+const SHORTHAND_WORD = /^(inset|solid|dashed|dotted|double|groove|ridge|none)$/i;
+
+/** Split on `separator` outside parentheses: `rgba(0, 0, 0, .1)` stays whole. */
+function splitOutsideParens(value: string, separator: RegExp): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (const ch of value) {
+    if (ch === "(") depth++;
+    if (ch === ")") depth = Math.max(0, depth - 1);
+    if (depth === 0 && separator.test(ch)) {
+      if (current.trim()) parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim()) parts.push(current.trim());
+  return parts;
+}
+
+function isValueAtom(part: string): boolean {
+  return NUMBER_WITH_UNIT.test(part) || HEX_COLOR.test(part) || VALUE_FUNCTION.test(part);
+}
+
 /**
- * Tokens a hardcoded literal could be replaced with. A TypeScript union the
- * scanner reads by its name (`type Status = 'open' | 'closed'`) gives
- * members that are names, not design values: category 'other', no value a
- * literal could match.
+ * Whether a literal is itself a design value: a colour (`#ff4f00`,
+ * `rgb(...)`, `oklch(...)`), a number or a number with a unit (`4px`,
+ * `1.5rem`, `200ms`, `400`), a shadow or border shorthand
+ * (`0 1px 2px rgba(0,0,0,.1)`, `1px solid #ccc`), a gradient, an easing
+ * function, or a font stack ending in a generic family (`Inter, sans-serif`).
+ * A bare word is a name for a choice (`open`, `primary`, `sm`), even one CSS
+ * also knows as a colour (`red`): unions use words as names.
  */
-export function valueTokenCount(tokens: ReadonlyArray<Pick<DesignToken, "category" | "source">>): number {
-  return tokens.filter((token) => !(token.source?.type === "typescript" && token.category === "other")).length;
+export function isDesignValueLiteral(literal: string): boolean {
+  const value = literal.trim();
+  if (!value) return false;
+  const items = splitOutsideParens(value, /,/);
+  if (items.length > 0 && GENERIC_FONT_FAMILY.test(items[items.length - 1]!.replace(/^['"]|['"]$/g, ""))) return true;
+  // Every comma-separated item (a layered shadow has several) is values,
+  // with shorthand words between them.
+  return items.length > 0 && items.every((item) => {
+    const parts = splitOutsideParens(item, /\s/);
+    return parts.some(isValueAtom) && parts.every((part) => isValueAtom(part) || SHORTHAND_WORD.test(part));
+  });
+}
+
+/**
+ * The tokens that hold design values: what health scores, summaries and the
+ * unused-token check count. Union members that name a choice
+ * (`metadata.nameOnly`) stay in the scan but are not design tokens:
+ * `type Status = 'open' | 'closed'` defines no value a literal could use.
+ */
+export function designValueTokens<T extends Pick<DesignToken, "metadata">>(tokens: readonly T[]): T[] {
+  return tokens.filter((token) => !token.metadata?.nameOnly);
 }
 
 // Helper to normalize token name for matching

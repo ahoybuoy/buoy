@@ -1,6 +1,7 @@
 // packages/core/src/models/token.test.ts
 import { describe, it, expect } from 'vitest';
 import {
+  isDesignValueLiteral,
   createTokenId,
   normalizeTokenName,
   tokensMatch,
@@ -204,5 +205,24 @@ describe('token model helpers', () => {
         expect(tokensMatch(color, spacing)).toBe(false);
       });
     });
+  });
+});
+
+describe('isDesignValueLiteral', () => {
+  it('reads colours, lengths, numbers, shorthands, gradients, easings and font stacks as values', () => {
+    for (const literal of [
+      '#ff4f00', '#FFF', '#0000001a', 'rgb(255, 79, 0)', 'rgba(0,0,0,.1)', 'oklch(70% 0.2 40)', 'color-mix(in srgb, red 50%, white)',
+      '4px', '1.5rem', '-2px', '.5em', '100%', '100dvh', '200ms', '0.2s', '45deg', '1fr', '0', '400', '1.25',
+      '0 1px 2px rgba(0, 0, 0, 0.1)', 'inset 0 0 0 1px #e5e5e5', '0 1px 2px #0001, 0 4px 8px #0002', '1px solid #ccc',
+      'linear-gradient(90deg, #fff, #000)', 'cubic-bezier(0.4, 0, 0.2, 1)', 'calc(100% - 4px)', 'var(--space-2)',
+      'Inter, sans-serif', 'system-ui', 'ui-monospace, SFMono-Regular, monospace',
+    ]) expect(isDesignValueLiteral(literal), literal).toBe(true);
+  });
+
+  it('reads words as names for a choice, not values', () => {
+    for (const literal of [
+      'open', 'closed', 'primary', 'danger', 'sm', 'md', '2xl', 'ghost', 'outline', 'auto', 'inherit', 'red', 'solid',
+      'dark', 'light', 'Inter', 'error-text', '', ' ', 'submit', '1x', 'translate(1px)',
+    ]) expect(isDesignValueLiteral(literal), literal).toBe(false);
   });
 });

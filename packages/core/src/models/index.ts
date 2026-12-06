@@ -55,7 +55,8 @@ export {
   normalizeTokenName,
   tokensMatch,
   fixedValueTokens,
-  valueTokenCount,
+  isDesignValueLiteral,
+  designValueTokens,
 } from './token.js';
 
 export type {

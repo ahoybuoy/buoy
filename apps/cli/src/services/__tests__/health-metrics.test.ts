@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { cpSync, mkdtempSync, mkdirSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { calculateHealthScorePillar, countHardcodedValues, type DriftSignal, type HealthMetrics } from "@buoy-design/core";
 import { checkStylesheets, stylesheetIssuesToDrifts } from "../stylesheet-drift.js";
 import { driftHealthCounts } from "../health-metrics.js";
+import { buildAutoConfig } from "../../config/auto-detect.js";
+import { ScanOrchestrator } from "../../scan/orchestrator.js";
+import { gatherHealthMetrics } from "../../commands/show.js";
+import { formatShowSummary } from "../show-summary.js";
 
 // admin.css from Lambgoat (ASP.NET Core site, plain CSS), unchanged.
 const LAMBGOAT_ADMIN_CSS = join(__dirname, "fixtures/lambgoat/admin.css");
@@ -96,5 +100,62 @@ describe("health metrics count values, not drift signals", () => {
     const none = driftHealthCounts(drifts);
     expect(none.vendoredDriftCount).toBe(0);
     expect(none.totalDriftCount).toBe(6);
+  });
+});
+
+describe("union members that name a choice are not design tokens", () => {
+  // CodeRabbit on #49 (audit.ts:460): a types file next to one real colour
+  // token. The scanner reads unions by their type name (Status, State,
+  // Variant...), so 'open' and 'closed' counted as two tokens and the advice
+  // said "You already define 3 tokens".
+  function project(files: Record<string, string>): string {
+    const root = mkdtempSync(join(tmpdir(), "buoy-union-"));
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), content);
+    }
+    return root;
+  }
+  const files = {
+    "package.json": JSON.stringify({ name: "app", dependencies: { react: "^18.0.0" } }),
+    "src/types.ts": [
+      "export type Status = 'open' | 'closed';",
+      "export type ButtonColor = 'primary' | 'danger';",
+      "export type GapSize = '4px' | '8px';",
+    ].join("\n") + "\n",
+    "src/styles/tokens.css": ":root {\n  --color-brand: #ff4f00;\n}\n",
+    "src/App.tsx": "import \"./styles/tokens.css\";\nexport function App() {\n  return <div style={{ color: '#123456' }}>hi</div>;\n}\n",
+  };
+  // Tokens on without a file list: the scanner finds the files itself,
+  // types.ts included.
+  async function config(root: string) {
+    const { config } = await buildAutoConfig(root);
+    config.sources.tokens = { ...config.sources.tokens!, enabled: true, files: [] };
+    return config;
+  }
+
+  it("counts the colour token and the lengths, not 'open' and 'closed'", async () => {
+    const root = project(files);
+    const metrics = await gatherHealthMetrics(await config(root), { text: "" }, false, root);
+    // --color-brand, plus GapSize's '4px' and '8px': literals that are values.
+    // 'primary' and 'danger' name a choice even in a union called a colour.
+    expect(metrics.tokenCount).toBe(3);
+  });
+
+  it("keeps the names in the scan, marked, and leaves them out of the summary", async () => {
+    const root = project(files);
+    const { tokens } = await new ScanOrchestrator(await config(root), root).scan({ sources: ["tokens"] });
+    const status = tokens.filter((t) => t.source.type === "typescript" && t.source.typeName === "Status");
+    expect(status.map((t) => [t.name, t.metadata.nameOnly])).toEqual([["open", true], ["closed", true]]);
+    const button = tokens.filter((t) => t.source.type === "typescript" && t.source.typeName === "ButtonColor");
+    expect(button.map((t) => [t.name, t.metadata.nameOnly])).toEqual([["primary", true], ["danger", true]]);
+    const gap = tokens.filter((t) => t.source.type === "typescript" && t.source.typeName === "GapSize");
+    expect(gap.map((t) => [t.name, t.metadata.nameOnly])).toEqual([["4px", undefined], ["8px", undefined]]);
+
+    const lines = formatShowSummary({
+      projectName: "app", configured: false, componentCount: 1, frameworks: [], tokens, drifts: [],
+      health: { score: 90, tier: "Great", suggestions: [] },
+    });
+    expect(lines[1]).toMatch(/· 3 tokens ·/);
   });
 });
