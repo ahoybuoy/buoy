@@ -165,6 +165,22 @@ describe("colour identity", () => {
     expect(newColors([{ file: "a.css", label: "colour", value: "#FFBF00", severity: "warning" }], committed)).toEqual([]);
   });
 
+  it("reads a colour in a Tailwind class with variants", () => {
+    const drift = {
+      id: "d", type: "hardcoded-value", severity: "warning", message: "",
+      source: { entityType: "component", entityId: "c", entityName: "Hero", location: "src/Hero.tsx:2" },
+      details: { affectedFiles: ["md:bg-[#d77d00] (line 2)", "bg-[#fff] (line 3)", "(line 4)"] },
+      detectedAt: new Date(),
+    } as never;
+    const lines = formatCheckReport({ drifts: [drift], committedColors: new Map([["#ffffff", new Set(["src/a.css"])]]) });
+    expect(lines[0]).toBe("Adds 1 color this codebase has never used: #d77d00");
+    expect(lines.find((l) => l.includes("md:bg-[#d77d00]"))).toMatch(/^\s+2\s+md:bg-\[#d77d00\]\s+#d77d00\s+new to this codebase$/);
+    // The count in the pass/fail line is the rows the report lists; an entry
+    // with no value is not a finding.
+    expect(countBySeverity([drift]).total).toBe(2);
+    expect(valueFindings([drift])).toHaveLength(2);
+  });
+
   it("has nothing to compare against outside git", () => {
     expect(committedColorFiles(mkdtempSync(join(tmpdir(), "buoy-no-git-")))).toBeNull();
   });

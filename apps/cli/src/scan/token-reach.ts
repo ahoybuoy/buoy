@@ -52,6 +52,25 @@ export function tokenSourcePath(token: DesignToken): string | undefined {
   return typeof source?.path === "string" ? source.path.replace(/\\/g, "/") : undefined;
 }
 
+/**
+ * Every file that defines this token with this value: its source and the
+ * stylesheets the scanner folded into it (alsoDefinedIn).
+ */
+export function tokenPaths(token: DesignToken): string[] {
+  const path = tokenSourcePath(token);
+  if (!path) return [];
+  return [...new Set([path, ...(token.metadata?.alsoDefinedIn ?? []).map((p) => p.replace(/\\/g, "/"))])];
+}
+
+/** Markup and layouts link stylesheets, so they are read first; scripts last. */
+function readOrder(file: string): number {
+  const ext = extname(file).toLowerCase();
+  if (/^\.(html?|cshtml|razor|vbhtml|aspx|master|erb|php|twig|liquid|hbs|njk|ejs|pug|jinja2?|j2|astro|vue|svelte)$/.test(ext)) return 0;
+  if (/^\.(css|scss|sass|less|styl)$/.test(ext)) return 1;
+  if (/^\.(json|xml|config|csproj)$/.test(ext)) return 2;
+  return 3;
+}
+
 function escape(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -71,9 +90,11 @@ function referencePattern(path: string): RegExp {
 export async function assessTokenReach(projectRoot: string, tokens: DesignToken[]): Promise<TokenReach> {
   const byFile = new Map<string, DesignToken[]>();
   for (const token of tokens) {
-    const path = tokenSourcePath(token);
-    if (!path || !STYLESHEET_SOURCES.has(token.source?.type) || !STYLESHEET_FILE.test(path)) continue;
-    byFile.set(path, [...(byFile.get(path) ?? []), token]);
+    if (!STYLESHEET_SOURCES.has(token.source?.type)) continue;
+    // A token two stylesheets define is counted in both.
+    for (const path of tokenPaths(token)) {
+      if (STYLESHEET_FILE.test(path)) byFile.set(path, [...(byFile.get(path) ?? []), token]);
+    }
   }
   if (byFile.size === 0) return { unloaded: [] };
 
@@ -81,14 +102,16 @@ export async function assessTokenReach(projectRoot: string, tokens: DesignToken[
   // loaded; only a name a file alone defines says that file is in use.
   const definers = new Map<string, Set<string>>();
   for (const token of tokens) {
-    const path = tokenSourcePath(token);
-    if (!path) continue;
-    for (const p of [path, ...(token.metadata?.alsoDefinedIn ?? [])]) {
-      definers.set(token.name, (definers.get(token.name) ?? new Set()).add(p.replace(/\\/g, "/")));
+    for (const p of tokenPaths(token)) {
+      definers.set(token.name, (definers.get(token.name) ?? new Set()).add(p));
     }
   }
 
-  const files = (await glob(SEARCHED, { cwd: projectRoot, ignore: IGNORED, nodir: true, dot: false })).slice(0, MAX_FILES);
+  // Too many files to read them all: judge nothing rather than call a file
+  // unloaded because its <link> was past the cut.
+  const files = (await glob(SEARCHED, { cwd: projectRoot, ignore: IGNORED, nodir: true, dot: false }))
+    .sort((a, b) => readOrder(a) - readOrder(b) || a.localeCompare(b));
+  if (files.length > MAX_FILES) return { unloaded: [] };
   const referenced = new Set<string>();
   const patterns = [...byFile.keys()].map((path) => ({ path, re: referencePattern(path) }));
   const usedNames = new Map<string, Set<string>>(); // name -> files using it (two are enough)
@@ -105,6 +128,8 @@ export async function assessTokenReach(projectRoot: string, tokens: DesignToken[
     for (const { path, re } of patterns) {
       if (path !== file && !referenced.has(path) && re.test(content)) referenced.add(path);
     }
+    // Every token file is linked or imported somewhere: nothing left to judge.
+    if (referenced.size === patterns.length) return { unloaded: [] };
     for (const m of content.matchAll(/var\(\s*(--[\w-]+)|(\$[\w-]+)(?![\w-]|\s*:)/g)) {
       const name = m[1] ?? m[2]!;
       const users = usedNames.get(name) ?? new Set<string>();

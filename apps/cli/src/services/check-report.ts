@@ -100,7 +100,8 @@ export function valueFindings(drifts: DriftSignal[]): ValueFinding[] {
 export function countBySeverity(drifts: DriftSignal[]): Record<Severity, number> & { total: number } {
   const counts = { critical: 0, warning: 0, info: 0, total: 0 };
   for (const drift of drifts) {
-    const n = drift.type === "hardcoded-value" ? Math.max(1, drift.details?.affectedFiles?.length ?? 0) : 1;
+    // Counted with the same parse the report lists them with.
+    const n = drift.type === "hardcoded-value" ? Math.max(1, valueFindings([drift]).length) : 1;
     counts[drift.severity] += n;
     counts.total += n;
   }

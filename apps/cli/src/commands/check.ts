@@ -2,7 +2,8 @@
 import { stagedChangedLines } from "../services/changed-lines.js";
 import { formatNotedLine, summarizeNoted } from "../services/intent-judge.js";
 import { Command } from "commander";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { minimatch } from "minimatch";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { loadConfig, getConfigPath } from "../config/loader.js";
 import { buildAutoConfig } from "../config/auto-detect.js";
@@ -29,6 +30,7 @@ import {
 } from "../cloud/index.js";
 import { ScanOrchestrator } from "../scan/orchestrator.js";
 import { committedColorFiles, countBySeverity, formatCheckReport } from "../services/check-report.js";
+import { isCheckedStylesheet } from "../services/stylesheet-drift.js";
 import { calculateHealthScorePillar } from "@buoy-design/core";
 import { gatherHealthMetrics } from "./show.js";
 
@@ -200,6 +202,24 @@ export function projectPathTarget(target: string, cwd: string = process.cwd()): 
   return { root, path: rel };
 }
 
+/**
+ * Would the project scan read this project-relative path? A folder always
+ * counts (its findings are filtered); a file counts when a stylesheet check
+ * or a configured source's include globs cover it.
+ */
+export function projectScansFile(config: BuoyConfig, root: string, path: string): boolean {
+  const abs = resolve(root, path);
+  if (existsSync(abs) && statSync(abs).isDirectory()) return true;
+  if (isCheckedStylesheet(path)) return true;
+  const match = (patterns: unknown) =>
+    Array.isArray(patterns) && patterns.some((p) => typeof p === "string" && minimatch(path, p, { dot: true }));
+  for (const source of Object.values(config.sources ?? {}) as Array<Record<string, unknown> | undefined>) {
+    if (!source || source.enabled === false) continue;
+    if ((match(source.include) || match(source.files)) && !match(source.exclude)) return true;
+  }
+  return false;
+}
+
 /** Is this project-relative file the path, or inside it? */
 export function inProjectPath(file: string, path: string): boolean {
   return path === "" || file === path || file.startsWith(`${path}/`);
@@ -324,7 +344,8 @@ export function createCheckCommand(): Command {
 
         const pathTarget = actualInputMode === "local-file" && resolvedTarget ? projectPathTarget(resolvedTarget) : null;
 
-        if (actualInputMode !== "project" && !pathTarget) {
+        // Files outside any project, URLs and fixtures: checked on their own.
+        const runSingleSource = async (): Promise<void> => {
           if (options.staged) {
             throw new Error("--staged is not supported with --url/--fixture or direct file/URL targets");
           }
@@ -391,6 +412,11 @@ export function createCheckCommand(): Command {
 
           flushAndExit(exitCode);
           return;
+        };
+
+        if (actualInputMode !== "project" && !pathTarget) {
+          await runSingleSource();
+          return;
         }
 
         log("Loading configuration...");
@@ -410,6 +436,14 @@ export function createCheckCommand(): Command {
           config = auto.config;
           projectRoot = process.cwd();
           log("No config found, using auto-detected settings");
+        }
+
+        // A file in the project that none of its sources read (a .tsx outside
+        // the include globs, a README) would pass without being looked at:
+        // check it on its own, as before.
+        if (pathTarget && pathTarget.path !== "" && !options.staged && !projectScansFile(config, pathTarget.root, pathTarget.path)) {
+          await runSingleSource();
+          return;
         }
 
         // Get staged files if --staged flag is used

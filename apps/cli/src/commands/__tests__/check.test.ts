@@ -11,6 +11,7 @@ import {
   formatAiFeedback,
   inProjectPath,
   projectPathTarget,
+  projectScansFile,
 } from "../check.js";
 import type { DriftSignal } from "@buoy-design/core";
 
@@ -137,6 +138,20 @@ describe("check command", () => {
       writeFileSync(join(elsewhere, "a.css"), "a { color: #111; }\n");
       expect(projectPathTarget(join(elsewhere, "a.css"), root)).toBeNull();
       expect(projectPathTarget("src/missing.css", root)).toBeNull();
+    });
+
+    it("sends a project file no source reads to the single-source check", () => {
+      const root = project();
+      const config = { sources: { react: { enabled: true, include: ["src/**/*.tsx"], exclude: ["**/*.test.tsx"] } } } as never;
+      expect(projectScansFile(config, root, "src/Lambgoat.Web/wwwroot/css/home-redesign.css")).toBe(true);
+      expect(projectScansFile(config, root, "src/Lambgoat.Web")).toBe(true);
+      expect(projectScansFile(config, root, "src/app/page.tsx")).toBe(true);
+      // Outside the include globs, excluded, or a type no source reads: the
+      // project scan would print "No drift detected" without reading it.
+      expect(projectScansFile(config, root, "app/page.tsx")).toBe(false);
+      expect(projectScansFile(config, root, "src/app/page.test.tsx")).toBe(false);
+      expect(projectScansFile(config, root, "docs/guide.md")).toBe(false);
+      expect(projectScansFile(config, root, "src/Lambgoat.Web/wwwroot/lib/bootstrap/bootstrap.min.css")).toBe(false);
     });
 
     it("matches a path and everything under it", () => {

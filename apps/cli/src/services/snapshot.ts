@@ -108,7 +108,7 @@ export interface BuildSnapshotInput {
 
 /**
  * "backgroundColor: #f9f9f9 (line 665)", "p-[13px] (line 4)", "colour: #fff (line 3)",
- * "font size: 19px (line 3)", "color: #fff (app/page.tsx:12)"
+ * "font size: 19px (line 3)", "color: #fff (app/page.tsx:12)", "md:bg-[#d77d00] (line 2)"
  * → { property, value, line }
  */
 export function parseAffectedEntry(entry: string): SnapshotValue | null {
@@ -118,8 +118,10 @@ export function parseAffectedEntry(entry: string): SnapshotValue | null {
   const body = (located ? entry.slice(0, located.index) : entry).trim();
   if (!body) return null;
   const arbitrary = /^([!\w:-]*?)-?\[([^\]]+)\]$/.exec(body.split(/\s+/).pop()!);
-  if (arbitrary && !body.includes(":")) {
-    return { property: arbitrary[1] || undefined, value: arbitrary[2]!.replace(/_/g, " "), line };
+  // "md:hover:bg-[#d77d00]" is one class with variants, not "md: <value>".
+  if (arbitrary && (!body.includes(":") || !/\s/.test(body))) {
+    const property = arbitrary[1]!.replace(/^.*:/, "") || undefined;
+    return { property, value: arbitrary[2]!.replace(/_/g, " "), line };
   }
   const kv = /^(\w[\w -]*?)\s*:\s*(.+)$/.exec(body);
   if (kv) return { property: kv[1], value: kv[2]!.trim(), line };

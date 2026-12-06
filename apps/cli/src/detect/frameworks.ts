@@ -244,18 +244,20 @@ export async function detectFrameworks(projectRoot: string, monorepoInfo?: Monor
   // ASP.NET Core has no package.json: its views are .cshtml files next to a
   // .csproj. Lambgoat ran zero-config with 0 components; configured for
   // Razor, the same repo has 54.
+  // Only a repo with a .csproj near the top is walked for views, so a JS
+  // project pays for a shallow look, not a second full walk.
   if (!detected.some(d => d.scanner === 'razor')) {
     const ignore = ['**/node_modules/**', '**/bin/**', '**/obj/**', '**/dist/**'];
-    const views = (await glob('**/*.cshtml', { cwd: projectRoot, nodir: true, ignore, maxDepth: 8 })).sort();
+    const projects = (await glob('**/*.csproj', { cwd: projectRoot, nodir: true, ignore, maxDepth: 4 })).sort();
+    const views = projects.length > 0
+      ? (await glob('**/*.cshtml', { cwd: projectRoot, nodir: true, ignore, maxDepth: 8 })).sort()
+      : [];
     if (views.length > 0) {
-      const projects = (await glob('**/*.csproj', { cwd: projectRoot, nodir: true, ignore, maxDepth: 6 })).sort();
       detected.push({
         name: 'razor',
         scanner: 'razor',
-        confidence: projects.length > 0 ? 'high' : 'medium',
-        evidence: projects.length > 0
-          ? `Found ${projects[0]} and ${views.length} Razor view${views.length === 1 ? '' : 's'}`
-          : `Found ${views.length} Razor view${views.length === 1 ? '' : 's'}`,
+        confidence: 'high',
+        evidence: `Found ${projects[0]} and ${views.length} Razor view${views.length === 1 ? '' : 's'}`,
         matchedFiles: views.slice(0, 5),
       });
     }

@@ -19,6 +19,12 @@ describe("parseAffectedEntry", () => {
   it("reads property: value (line n)", () => {
     expect(parseAffectedEntry("backgroundColor: #f9f9f9 (line 665)")).toEqual({ property: "backgroundColor", value: "#f9f9f9", line: 665 });
   });
+  it("reads Tailwind arbitrary values with variants as one class", () => {
+    // Read as "md: bg-[#d77d00]", a new colour in a responsive class was not a colour at all.
+    expect(parseAffectedEntry("md:bg-[#d77d00] (line 2)")).toEqual({ property: "bg", value: "#d77d00", line: 2 });
+    expect(parseAffectedEntry("dark:hover:text-[#111] (src/a.tsx:3)")).toEqual({ property: "text", value: "#111", line: 3 });
+    expect(parseAffectedEntry("color: #fff (line 12)")).toEqual({ property: "color", value: "#fff", line: 12 });
+  });
   it("reads Tailwind arbitrary values", () => {
     expect(parseAffectedEntry("p-[13px] (line 4)")).toEqual({ property: "p", value: "13px", line: 4 });
     expect(parseAffectedEntry("bg-[#fdfae6] (line 2)")).toEqual({ property: "bg", value: "#fdfae6", line: 2 });

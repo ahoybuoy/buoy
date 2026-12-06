@@ -6,7 +6,7 @@ import { parseDesignMd, designMdToTokens } from "@buoy-design/core";
 import type { ScanCache } from "@buoy-design/scanners";
 import type { BuoyConfig, SourcesConfig } from "../config/schema.js";
 import { withCssVariableAliases } from "./token-aliases.js";
-import { assessTokenReach, tokenSourcePath, type UnloadedTokenFile } from "./token-reach.js";
+import { assessTokenReach, tokenPaths, type UnloadedTokenFile } from "./token-reach.js";
 import { minimatch } from "minimatch";
 
 /**
@@ -411,12 +411,16 @@ export class ScanOrchestrator {
     const loaded: DesignToken[] = [];
     const namedUnloaded: DesignToken[] = [];
     for (const token of tokens) {
-      const path = tokenSourcePath(token);
-      const file = path ? byPath.get(path) : undefined;
-      if (!file) loaded.push(token);
-      else if (file.named) namedUnloaded.push(token);
+      // A token a loaded file also defines (alsoDefinedIn) is loaded.
+      const paths = tokenPaths(token);
+      if (paths.length === 0 || paths.some((p) => !byPath.has(p))) loaded.push(token);
+      else if (paths.some((p) => byPath.get(p)!.named)) namedUnloaded.push(token);
     }
-    return { tokens: [...loaded, ...namedUnloaded], unloaded: marked };
+    // A loaded definition wins outright: an unloaded file giving the same
+    // name another value must not make the loaded token look like it varies.
+    const loadedNames = new Set(loaded.map((token) => token.name));
+    const extra = namedUnloaded.filter((token) => !loadedNames.has(token.name));
+    return { tokens: [...loaded, ...extra], unloaded: marked };
   }
 
   /**
