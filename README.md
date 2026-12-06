@@ -49,8 +49,8 @@ attributed to a repository path and owner.
 ## Quick Start
 
 ```bash
-# See your design system immediately (zero config): a one-screen summary
-# on a terminal, the full JSON when piped or with --json
+# See your design system immediately (zero config): a short summary on
+# a terminal, the full JSON when piped or with --json
 npx ahoybuoy show all
 
 # Add project configuration and local integrations when ready

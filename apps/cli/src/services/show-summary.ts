@@ -3,7 +3,7 @@
  *
  * The quick start is `npx ahoybuoy show all`, and on Lambgoat it printed
  * 1.3 MB of JSON. Agents and pipes still get the JSON; a person at a
- * terminal gets the facts that fit on one screen: what the code hardcodes
+ * terminal gets a short summary of the facts: what the code hardcodes
  * (colors, font sizes, spacing), how much of it a token already covers,
  * where it is concentrated, and which colors are new this week.
  */
@@ -71,6 +71,8 @@ function distinct(findings: ValueFinding[]): number {
   return new Set(findings.map((f) => (isColorValue(f.value) ? normalizeColor(f.value) : f.value))).size;
 }
 
+const UNLOADED_SHOWN = 3;
+
 export function formatShowSummary(input: ShowSummaryInput): string[] {
   const findings = valueFindings(input.drifts);
   const files = new Map<string, number>();
@@ -106,8 +108,13 @@ export function formatShowSummary(input: ShowSummaryInput): string[] {
           : "No design tokens found.",
     );
   }
-  for (const file of input.unloadedTokenFiles ?? []) {
+  // A theme folder can hold dozens; the summary names a few and counts the rest.
+  const unloaded = input.unloadedTokenFiles ?? [];
+  for (const file of unloaded.slice(0, UNLOADED_SHOWN)) {
     lines.push(`! ${describeUnloadedTokenFile(file)}`);
+  }
+  if (unloaded.length > UNLOADED_SHOWN) {
+    lines.push(`! ${unloaded.length - UNLOADED_SHOWN} more token files nothing uses (buoy show all --json lists them)`);
   }
 
   if (files.size > 0) {

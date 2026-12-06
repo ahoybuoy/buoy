@@ -43,6 +43,22 @@ async function redesign(root: string) {
   return stylesheetIssuesToDrifts(await checkStylesheets(root, TOKENS), root);
 }
 
+describe("unloaded token files in the summary", () => {
+  it("names the first three and counts the rest, so the summary stays short", () => {
+    // CodeRabbit on #51: 30 unloaded files printed 30 warnings.
+    const unloadedTokenFiles = Array.from({ length: 30 }, (_, i) => ({ path: `themes/theme-${String(i).padStart(2, "0")}.css`, tokens: 4, named: false }));
+    const lines = formatShowSummary({
+      projectName: "themes", configured: true, componentCount: 0, frameworks: [], tokens: TOKENS,
+      unloadedTokenFiles, drifts: [], health: { score: null, tier: "", suggestions: [] },
+    });
+    const warnings = lines.filter((l) => l.startsWith("!"));
+    expect(warnings).toHaveLength(4);
+    expect(warnings[0]).toContain("themes/theme-00.css");
+    expect(warnings[2]).toContain("themes/theme-02.css");
+    expect(warnings[3]).toBe("! 27 more token files nothing uses (buoy show all --json lists them)");
+  });
+});
+
 describe("valueKind", () => {
   it("sorts values by what they set", () => {
     expect(valueKind({ label: "colour", value: "#fff" })).toBe("color");
@@ -99,7 +115,7 @@ describe("show all on a terminal (Lambgoat)", () => {
     ]);
   });
 
-  it("names the colors no commit from a week ago used", async () => {
+  it("names the colors the code did not use a week ago", async () => {
     const root = mkdtempSync(join(tmpdir(), "buoy-show-week-"));
     const git = (env: Record<string, string>, ...args: string[]) =>
       execFileSync("git", args, { cwd: root, stdio: "ignore", env: { ...process.env, ...env } });
