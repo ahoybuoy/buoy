@@ -7,6 +7,7 @@ import {
   readFileSync,
 } from "fs";
 import { dirname, resolve } from "path";
+import { ensureBuoyDirSync } from "@buoy-design/core";
 
 /**
  * Pre-commit hook script content
@@ -350,7 +351,8 @@ export function generateStandaloneHook(projectRoot: string): SetupHooksResult {
   const hooksDir = resolve(buoyDir, "hooks");
   const hookPath = resolve(hooksDir, "pre-commit");
 
-  // Create directories
+  // Create directories (.buoy/ gets its .gitignore; hooks/ stays shareable)
+  ensureBuoyDirSync(projectRoot);
   if (!existsSync(hooksDir)) {
     mkdirSync(hooksDir, { recursive: true });
   }

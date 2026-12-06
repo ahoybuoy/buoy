@@ -155,6 +155,9 @@ describe("Claude Code hook", () => {
     mkdirSync(join(dir, "node_modules", "x"), { recursive: true });
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "h", dependencies: { react: "18" } }));
     writeFileSync(join(dir, "src", "tokens.css"), ":root { --brand: #2563eb; }\n");
+    // The app loads tokens.css. A stylesheet nothing imports, links or uses is
+    // not a source of fixes: var(--brand) would resolve to nothing.
+    writeFileSync(join(dir, "src", "main.tsx"), 'import "./tokens.css";\n');
     const jsx = 'export const A = () => <div style={{ color: "#2563eb" }} />;\n';
     writeFileSync(join(dir, "src", "deep", "A.tsx"), jsx);
     writeFileSync(join(dir, "node_modules", "x", "A.tsx"), jsx);

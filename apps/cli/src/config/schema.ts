@@ -115,6 +115,8 @@ export const TokenConfigSchema = z.object({
   css_variables: CssVariablesSchema.optional(),
   /** Glob patterns for canonical (source-of-truth) token files */
   canonical: z.array(z.string()).default([]),
+  /** Set by zero-config: `files` were found by Buoy, not named by the user. */
+  discovered: z.boolean().optional(),
 });
 
 // Tailwind source config (for arbitrary value detection)

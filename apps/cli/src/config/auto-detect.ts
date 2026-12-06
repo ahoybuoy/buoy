@@ -3,6 +3,7 @@ import { basename, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { glob } from 'glob';
+import { isVendoredPath } from '@buoy-design/core';
 import { detectFrameworks, type DetectedFramework } from '../detect/frameworks.js';
 import type { BuoyConfig } from './schema.js';
 
@@ -399,6 +400,17 @@ export async function buildAutoConfig(projectRoot: string = process.cwd()): Prom
         break;
       }
 
+      case 'razor': {
+        // ASP.NET Core Razor views and partials (Views/, Pages/, Areas/).
+        config.sources.templates = {
+          enabled: true,
+          include: ['**/*.cshtml'],
+          exclude: ['**/node_modules/**', '**/bin/**', '**/obj/**'],
+          type: 'razor',
+        };
+        break;
+      }
+
       case 'astro': {
         // Astro components use .astro files
         const baseInclude = ['src/**/*.astro', 'components/**/*.astro'];
@@ -419,6 +431,7 @@ export async function buildAutoConfig(projectRoot: string = process.cwd()): Prom
       enabled: true,
       files: tokenFiles,
       canonical: [],
+      discovered: true,
     };
   }
 
@@ -558,8 +571,10 @@ export async function findTokenFiles(projectRoot: string): Promise<string[]> {
     }
   }
 
-  // Deduplicate
-  return [...new Set(found)];
+  // Deduplicate. Libraries copied into the repo (Font Awesome, CKEditor's
+  // sample under assets/vendor/) and minified bundles are not the project's
+  // tokens; they filled Lambgoat's type scale with --fa-font-duotone-thin.
+  return [...new Set(found)].filter((file) => !isVendoredPath(file));
 }
 
 /**

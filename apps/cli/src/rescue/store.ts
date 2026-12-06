@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { ensureBuoyDir } from "@buoy-design/core";
 import type { RescueManifest } from "./types.js";
 
 export function rescueRoot(projectRoot: string): string {
@@ -23,6 +24,7 @@ export async function saveRescueManifest(
   manifest: RescueManifest,
 ): Promise<void> {
   const runDir = rescueRunDir(manifest.projectRoot, manifest.id);
+  await ensureBuoyDir(manifest.projectRoot);
   await mkdir(runDir, { recursive: true });
   manifest.updatedAt = new Date().toISOString();
   await writeFile(

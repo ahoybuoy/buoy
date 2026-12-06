@@ -10,6 +10,7 @@
 import { readFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { glob } from "glob";
+import { minimatch } from "minimatch";
 import type { DesignToken, DriftSignal } from "@buoy-design/core";
 import { classifyFileContext } from "@buoy-design/core";
 import type { IntentJudge } from "./intent-judge.js";
@@ -19,6 +20,12 @@ const STYLESHEETS = ["**/*.css", "**/*.scss", "**/*.vue", "**/*.svelte"];
 const IGNORE = ["**/node_modules/**", "**/dist/**", "**/build/**", "**/.next/**", "**/out/**", "**/coverage/**",
   "**/vendor/**", "**/*.min.css", "**/public/**", "**/storybook-static/**"];
 const MAX_BYTES = 400_000;
+
+/** Does checkStylesheets read this project-relative file? */
+export function isCheckedStylesheet(path: string, exclude: string[] = []): boolean {
+  return STYLESHEETS.some((p) => minimatch(path, p, { dot: true })) &&
+    ![...IGNORE, ...exclude].some((p) => minimatch(path, p, { dot: true }));
+}
 
 // Same categories the Tailwind rules count as design values. Motion (durations,
 // easing), z-index, opacity and font-family keywords are mechanics or stacks,
@@ -117,6 +124,7 @@ export function stylesheetIssuesToDrifts(issues: FileIssue[], projectRoot: strin
       message: `Hardcoded ${kinds.join(" / ")} in ${path}: ${shown}.`,
       details: {
         affectedFiles: list.map((i) => `${KIND[i.type] ?? i.type}: ${i.current} (line ${i.line})`),
+        values: list.map((i) => ({ line: i.line, property: KIND[i.type] ?? i.type, value: i.current, ...(i.suggested ? { token: i.suggested } : {}) })),
         tokenSuggestions: withToken.length ? [...new Set(withToken.map((i) => `${i.current} → ${i.suggested}`))] : undefined,
         suggestions: [withToken.length ? "Replace each value with the token that already has it" : "Use a design token instead of the literal value"],
       },
