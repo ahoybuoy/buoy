@@ -400,6 +400,17 @@ export async function buildAutoConfig(projectRoot: string = process.cwd()): Prom
         break;
       }
 
+      case 'razor': {
+        // ASP.NET Core Razor views and partials (Views/, Pages/, Areas/).
+        config.sources.templates = {
+          enabled: true,
+          include: ['**/*.cshtml'],
+          exclude: ['**/node_modules/**', '**/bin/**', '**/obj/**'],
+          type: 'razor',
+        };
+        break;
+      }
+
       case 'astro': {
         // Astro components use .astro files
         const baseInclude = ['src/**/*.astro', 'components/**/*.astro'];

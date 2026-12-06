@@ -173,6 +173,7 @@ export function filterScannableFiles(files: string[]): string[] {
     ".twig",
     ".njk",
     ".html",
+    ".cshtml",
     // Tokens
     ".css",
     ".scss",
