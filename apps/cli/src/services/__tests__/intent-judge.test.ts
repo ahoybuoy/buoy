@@ -137,6 +137,25 @@ describe("withoutDeliberateValues", () => {
     expect(values.filter((v) => v.value === "#123456").map((v) => [v.location, v.alsoAt])).toEqual([["line 5", undefined]]);
   });
 
+  it("keeps a value whose own line is staged when its property is on the line before", async () => {
+    // CodeRabbit on #49: the write read as the property's line (5), so a
+    // check of line 6 alone dropped the new colour.
+    const dir = mkdtempSync(join(tmpdir(), "buoy-svelte-scope-value-"));
+    writeFileSync(join(dir, "Tone.svelte"), [
+      "<script lang=\"ts\">",
+      "  export let tone = 'a';",
+      "</script>",
+      "",
+      "<span style=\"color:",
+      "  #123456\">Open</span>",
+      "",
+    ].join("\n"));
+    const [component] = (await new SvelteComponentScanner({ projectRoot: dir, include: ["*.svelte"] }).scan()).items;
+    const staged = new IntentJudge(dir, { history: false, scope: new Map([["Tone.svelte", new Set([6])]]) });
+    const values = withoutDeliberateValues(component!, staged).metadata.hardcodedValues ?? [];
+    expect(values.map((v) => [v.value, v.location])).toEqual([["#123456", "line 6"]]);
+  });
+
   it("parses the location formats scanners write", () => {
     expect(lineOfLocation("line 12")).toBe(12);
     expect(lineOfLocation("src/a.tsx:12")).toBe(12);

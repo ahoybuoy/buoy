@@ -12,7 +12,7 @@ import {
   extractBalancedBraces,
   extractBalancedExpression,
 } from "../utils/parser-utils.js";
-import { getHardcodedValueType, lineAt } from "../patterns/index.js";
+import { elementAt, getHardcodedValueType, groupRepeats, lineAt, valueStart } from "../patterns/index.js";
 import {
   createScannerSignalCollector,
   type ScannerSignalCollector,
@@ -859,10 +859,11 @@ export class SvelteComponentScanner extends SignalAwareScanner<
     const hardcoded: HardcodedValue[] = [];
 
     // Pattern 1: Inline style attribute: style="color: #FF0000; padding: 16px"
-    const inlineStyleRegex = /style="([^"]+)"/g;
+    const inlineStyleRegex = /(?<![:\w-])style\s*=\s*"([^"]+)"/g;
     let match;
     while ((match = inlineStyleRegex.exec(content)) !== null) {
       const styleContent = match[1];
+      const element = elementAt(content, match.index);
       if (styleContent) {
         // Parse CSS properties
         const propertyRegex = /([a-z-]+)\s*:\s*([^;]+)/g;
@@ -873,12 +874,13 @@ export class SvelteComponentScanner extends SignalAwareScanner<
             const trimmedValue = value.trim();
             const hardcodedType = getHardcodedValueType(property, trimmedValue);
             if (hardcodedType) {
-              const line = lineAt(content, match.index + match[0].indexOf(styleContent) + propMatch.index);
+              const line = lineAt(content, match.index + match[0].indexOf(styleContent) + propMatch.index + valueStart(propMatch[0], value));
               hardcoded.push({
                 type: hardcodedType,
                 value: trimmedValue,
                 property,
                 location: `line ${line}`,
+                elements: [element],
               });
               // Emit signal for hardcoded value
               signalCollector?.collectFromValue(trimmedValue, property, line);
@@ -889,18 +891,19 @@ export class SvelteComponentScanner extends SignalAwareScanner<
     }
 
     // Pattern 2: Svelte style directives: style:color="#FF0000"
-    const styleDirectiveRegex = /style:([a-z-]+)="([^"]+)"/g;
+    const styleDirectiveRegex = /\bstyle:([a-z-]+)\s*=\s*"([^"]+)"/g;
     while ((match = styleDirectiveRegex.exec(content)) !== null) {
       const [, property, value] = match;
       if (property && value) {
         const hardcodedType = getHardcodedValueType(property, value);
         if (hardcodedType) {
-          const line = lineAt(content, match.index);
+          const line = lineAt(content, match.index + valueStart(match[0], value));
           hardcoded.push({
             type: hardcodedType,
             value,
             property,
             location: `line ${line}`,
+            elements: [elementAt(content, match.index)],
           });
           // Emit signal for hardcoded value
           signalCollector?.collectFromValue(value, property, line);
@@ -908,19 +911,8 @@ export class SvelteComponentScanner extends SignalAwareScanner<
       }
     }
 
-    // Deduplicate by property:value, keeping where each repeat was written
-    // (two <span style="color: #123456"> are two hardcoded values).
-    const seen = new Map<string, HardcodedValue>();
-    return hardcoded.filter((h) => {
-      const key = `${h.property}:${h.value}`;
-      const kept = seen.get(key);
-      if (kept) {
-        (kept.alsoAt ??= []).push(h.location);
-        return false;
-      }
-      seen.set(key, h);
-      return true;
-    });
+    // One record per property and value, with every element and place.
+    return groupRepeats(hardcoded);
   }
 
   /**

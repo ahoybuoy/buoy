@@ -194,6 +194,47 @@ export function lineAt(text: string, index: number, firstLine = 1): number {
 }
 
 /**
+ * Where a value starts in the text a pattern matched. A value ends its match
+ * (`color: #123456`, `color: '#123456'`), so it is its last occurrence, past
+ * any space before it. A value is located by this, not by its property,
+ * which may sit on the line before.
+ */
+export function valueStart(matched: string, value: string): number {
+  const at = Math.max(0, matched.lastIndexOf(value));
+  return at + (value.length - value.trimStart().length);
+}
+
+/**
+ * The element a template style attribute or binding at `at` is written on,
+ * as an id for colour contrast: where its tag opens. A text colour and a
+ * background on one element pair; on sibling elements they do not.
+ */
+export function elementAt(text: string, at: number): string {
+  return `el@${text.lastIndexOf("<", at)}`;
+}
+
+/**
+ * One record per property and value, keeping every element it was set on
+ * and every place it was written: two <span style="color: #123456"> are two
+ * hardcoded values, and a repeat still pairs with its own element's
+ * background.
+ */
+export function groupRepeats(values: HardcodedValue[]): HardcodedValue[] {
+  const seen = new Map<string, HardcodedValue>();
+  return values.filter((h) => {
+    const key = `${h.property}:${h.value}`;
+    const kept = seen.get(key);
+    if (kept) {
+      if (h.elements?.length) kept.elements = [...new Set([...(kept.elements ?? []), ...h.elements])];
+      (kept.alsoAt ??= []).push(h.location);
+      return false;
+    }
+    seen.set(key, h);
+    return true;
+  });
+}
+
+/**
  * Determine if a CSS value is hardcoded and what type it is.
  * Returns null if the value is a design token or variable.
  *

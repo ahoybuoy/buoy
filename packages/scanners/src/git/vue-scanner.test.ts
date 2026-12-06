@@ -41,6 +41,16 @@ import {
   MULTIPLE_SHORTHAND_PROPS_VUE,
 } from '../__tests__/fixtures/vue-components.js';
 import { VueComponentScanner } from './vue-scanner.js';
+import { SemanticDiffEngine } from '@buoy-design/core';
+
+/** The colour pairs the contrast check compares: [foreground, background]. */
+function contrastPairs(component: Parameters<SemanticDiffEngine['analyzeComponents']>[0][number]): string[][] {
+  const { drifts } = new SemanticDiffEngine().analyzeComponents([component], { checkAccessibility: true });
+  return drifts
+    .filter((d) => d.type === 'color-contrast')
+    .map((d) => /: (\S+) on (\S+) \(/.exec(d.message)!.slice(1, 3))
+    .sort((a, b) => a.join().localeCompare(b.join()));
+}
 
 describe('VueComponentScanner', () => {
   beforeEach(() => {
@@ -65,6 +75,46 @@ describe('VueComponentScanner', () => {
       expect(values).toHaveLength(1);
       // Each write's own line in the .vue file (both used to read "template").
       expect([values[0]!.location, ...(values[0]!.alsoAt ?? [])]).toEqual(['line 3', 'line 4']);
+    });
+
+    it("records the value's line, not its property's", async () => {
+      // CodeRabbit on #49: a property on one line and its value on the next
+      // read as the property's line.
+      vol.fromJSON({
+        '/project/src/Tone.vue': `<template>
+  <span style="color:
+    #123456" :style="{ backgroundColor:
+      '#fafafa' }">Open</span>
+</template>
+<script setup lang="ts"></script>
+`,
+      });
+      const result = await new VueComponentScanner({ projectRoot: '/project', include: ['src/**/*.vue'] }).scan();
+      const at = Object.fromEntries((result.items[0]!.metadata.hardcodedValues || []).map((v) => [v.value, v.location]));
+      expect(at).toMatchObject({ '#123456': 'line 3', '#fafafa': 'line 4' });
+    });
+
+    it('pairs a text colour and a background on one element, not on siblings', async () => {
+      vol.fromJSON({
+        '/project/src/Badge.vue': `<template>
+  <div>
+    <span style="color: #777777;
+      background-color: #777777">A</span>
+    <p style="color: #888888">B</p>
+    <div style="background-color: #fafafa" :style="{ color: '#999999' }">C</div>
+    <b style="color: #666666">D</b>
+    <i style="color: #666666; background-color: #6a6a6a">E</i>
+  </div>
+</template>
+<script setup lang="ts"></script>
+`,
+      });
+      const result = await new VueComponentScanner({ projectRoot: '/project', include: ['src/**/*.vue'] }).scan();
+      expect(contrastPairs(result.items[0]!)).toEqual([
+        ['#666666', '#6a6a6a'],
+        ['#777777', '#777777'],
+        ['#999999', '#fafafa'],
+      ]);
     });
   });
 

@@ -27,6 +27,16 @@ import {
   SVELTE5_DERIVED_WITH_DEFAULTS,
 } from '../__tests__/fixtures/svelte-components.js';
 import { SvelteComponentScanner } from './svelte-scanner.js';
+import { SemanticDiffEngine } from '@buoy-design/core';
+
+/** The colour pairs the contrast check compares: [foreground, background]. */
+function contrastPairs(component: Parameters<SemanticDiffEngine['analyzeComponents']>[0][number]): string[][] {
+  const { drifts } = new SemanticDiffEngine().analyzeComponents([component], { checkAccessibility: true });
+  return drifts
+    .filter((d) => d.type === 'color-contrast')
+    .map((d) => /: (\S+) on (\S+) \(/.exec(d.message)!.slice(1, 3))
+    .sort((a, b) => a.join().localeCompare(b.join()));
+}
 
 describe('SvelteComponentScanner', () => {
   beforeEach(() => {
@@ -51,6 +61,51 @@ describe('SvelteComponentScanner', () => {
       // Each write's own line (both used to read "template"), so a check
       // limited to changed lines can tell them apart (CodeRabbit on #49).
       expect([values[0]!.location, ...(values[0]!.alsoAt ?? [])]).toEqual(['line 5', 'line 6']);
+    });
+
+    it("records the value's line, not its property's", async () => {
+      // CodeRabbit on #49: `color:` on line 5 and its value on line 6 read
+      // "line 5", so a --staged check of line 6 dropped the new value.
+      vol.fromJSON({
+        '/project/src/Tone.svelte': `<script lang="ts">
+  export let tone = 'a';
+</script>
+
+<span style="color:
+  #123456; padding: 4px" style:background-color=
+"#fafafa">Open</span>
+`,
+      });
+      const result = await new SvelteComponentScanner({ projectRoot: '/project', include: ['src/**/*.svelte'] }).scan();
+      const at = Object.fromEntries((result.items[0]!.metadata.hardcodedValues || []).map((v) => [v.value, v.location]));
+      expect(at).toMatchObject({ '#123456': 'line 6', '4px': 'line 6', '#fafafa': 'line 7' });
+    });
+
+    it('pairs a text colour and a background on one element, not on siblings', async () => {
+      // CodeRabbit on #49: with a line per write, `color` and
+      // `background-color` on two lines of one style attribute no longer
+      // paired. Every template value used to read "template", so siblings
+      // paired too. Each value now names its element.
+      vol.fromJSON({
+        '/project/src/Badge.svelte': `<script lang="ts">
+  export let label = '';
+</script>
+
+<span style="color: #777777;
+  background-color: #777777">{label}</span>
+<p style="color: #888888">x</p>
+<div style="background-color: #fafafa" style:color="#999999">y</div>
+<b style="color: #666666">z</b>
+<i style="color: #666666; background-color: #6a6a6a">w</i>
+`,
+      });
+      const result = await new SvelteComponentScanner({ projectRoot: '/project', include: ['src/**/*.svelte'] }).scan();
+      // #666666 is written twice; the repeat on <i> still pairs with its background.
+      expect(contrastPairs(result.items[0]!)).toEqual([
+        ['#666666', '#6a6a6a'],
+        ['#777777', '#777777'],
+        ['#999999', '#fafafa'],
+      ]);
     });
   });
 

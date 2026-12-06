@@ -34,6 +34,7 @@ import {
   SIGNAL_QUERIES_COMPREHENSIVE_ANGULAR,
 } from '../__tests__/fixtures/angular-components.js';
 import { AngularComponentScanner } from './angular-scanner.js';
+import { SemanticDiffEngine } from '@buoy-design/core';
 
 // Mock synchronous fs for Angular scanner (it uses readFileSync)
 vi.mock('fs', async () => {
@@ -67,6 +68,25 @@ export class StatusComponent {}
       expect(values).toHaveLength(1);
       // The inline template's line in the .ts file (both used to read "template").
       expect([values[0]!.location, ...(values[0]!.alsoAt ?? [])]).toEqual(['line 5', 'line 5']);
+    });
+
+    it('pairs a text colour and a background on one element, not on siblings', async () => {
+      // Found with CodeRabbit's Svelte note on #49: a one-line template put
+      // every write on one line, so every colour paired with every background.
+      vol.fromJSON({
+        '/project/src/badge.component.ts': `import { Component } from '@angular/core';
+
+@Component({
+  selector: 'app-badge',
+  template: '<span style="color: #777777" [style]="{ backgroundColor: \\'#777777\\' }">A</span><p style="color: #888888">B</p><div [ngStyle]="{ \\'background-color\\': \\'#fafafa\\' }">C</div>'
+})
+export class BadgeComponent {}
+`,
+      });
+      const result = await new AngularComponentScanner({ projectRoot: '/project', include: ['src/**/*.component.ts'] }).scan();
+      const { drifts } = new SemanticDiffEngine().analyzeComponents([result.items[0]!], { checkAccessibility: true });
+      const pairs = drifts.filter((d) => d.type === 'color-contrast').map((d) => /: (\S+) on (\S+) \(/.exec(d.message)!.slice(1, 3));
+      expect(pairs).toEqual([['#777777', '#777777']]);
     });
   });
 

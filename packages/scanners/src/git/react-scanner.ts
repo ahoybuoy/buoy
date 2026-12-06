@@ -14,6 +14,7 @@ import {
   createScannerSignalCollector,
   type ScannerSignalCollector,
 } from "../signals/scanner-integration.js";
+import { groupRepeats } from "../patterns/index.js";
 
 // Patterns for detecting hardcoded values
 const COLOR_PATTERNS = [
@@ -1300,21 +1301,9 @@ export class ReactComponentScanner extends SignalAwareScanner<
 
     visit(node);
 
-    // Deduplicate by value+property, keeping every element the value was on
-    // and every place it was written (two <span style={{color: "#123456"}}>
-    // are two hardcoded values).
-    const seen = new Map<string, HardcodedValue>();
-    return hardcoded.filter((h) => {
-      const key = `${h.property}:${h.value}`;
-      const kept = seen.get(key);
-      if (kept) {
-        if (h.elements?.length) kept.elements = [...new Set([...(kept.elements ?? []), ...h.elements])];
-        (kept.alsoAt ??= []).push(h.location);
-        return false;
-      }
-      seen.set(key, h);
-      return true;
-    });
+    // One record per property and value, with every element and place
+    // (two <span style={{color: "#123456"}}> are two hardcoded values).
+    return groupRepeats(hardcoded);
   }
 
   private extractStyleObjectValues(
