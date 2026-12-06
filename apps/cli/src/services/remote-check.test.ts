@@ -73,6 +73,17 @@ describe("single-source check of a stylesheet outside any project", () => {
     expect(values).toEqual(expect.arrayContaining(["colour: #292929 (line 1)", "colour: #ffbf00 (line 2)"]));
   });
 
+  it("checks a stylesheet with an upper-case extension on every platform", async () => {
+    // CodeRabbit on #51: the copy kept ".CSS", and the stylesheet check's
+    // "**/*.css" glob is case-sensitive on Linux, so no value was reported.
+    const dir = mkdtempSync(join(tmpdir(), "buoy-single-css-upper-"));
+    writeFileSync(join(dir, "THEME.CSS"), css);
+    const result = await runSingleSourceOrRemoteCheck({ failOn: "critical", target: join(dir, "THEME.CSS") });
+    const values = result.drifts.flatMap((d) => d.details.affectedFiles ?? []);
+    expect(values).toEqual(expect.arrayContaining(["colour: #292929 (line 1)", "colour: #ffbf00 (line 2)"]));
+    expect(result.drifts.map((d) => d.source.location ?? "").join(" ")).not.toMatch(/\.CSS\b/);
+  });
+
   it("names the user's file when the type is not supported", async () => {
     const dir = mkdtempSync(join(tmpdir(), "buoy-single-py-"));
     writeFileSync(join(dir, "theme.py"), "PRIMARY = '#292929'\n");

@@ -21,10 +21,14 @@ const IGNORE = ["**/node_modules/**", "**/dist/**", "**/build/**", "**/.next/**"
   "**/vendor/**", "**/*.min.css", "**/public/**", "**/storybook-static/**"];
 const MAX_BYTES = 400_000;
 
+// Extensions match in any case (theme.CSS, Card.Vue), as they do on macOS
+// and Windows; glob is case-sensitive on Linux by default.
+const MATCH = { dot: true, nocase: true } as const;
+
 /** Does checkStylesheets read this project-relative file? */
 export function isCheckedStylesheet(path: string, exclude: string[] = []): boolean {
-  return STYLESHEETS.some((p) => minimatch(path, p, { dot: true })) &&
-    ![...IGNORE, ...exclude].some((p) => minimatch(path, p, { dot: true }));
+  return STYLESHEETS.some((p) => minimatch(path, p, MATCH)) &&
+    ![...IGNORE, ...exclude].some((p) => minimatch(path, p, MATCH));
 }
 
 // Same categories the Tailwind rules count as design values. Motion (durations,
@@ -67,7 +71,7 @@ export async function checkStylesheets(
   exclude: string[] = [],
   judge?: IntentJudge,
 ): Promise<FileIssue[]> {
-  const files = (await glob(STYLESHEETS, { cwd: projectRoot, ignore: [...IGNORE, ...exclude], nodir: true })).sort();
+  const files = (await glob(STYLESHEETS, { cwd: projectRoot, ignore: [...IGNORE, ...exclude], nodir: true, nocase: true })).sort();
   const issues: FileIssue[] = [];
   for (const file of files) {
     let content: string;
@@ -77,7 +81,7 @@ export async function checkStylesheets(
       continue;
     }
     if (content.length > MAX_BYTES || classifyFileContext(file, content)) continue;
-    const isComponent = /\.(vue|svelte)$/.test(file);
+    const isComponent = /\.(vue|svelte)$/i.test(file);
     const css = isComponent ? styleBlocksAsCss(content) : content;
     // Scan as CSS so the CSS property table applies; report the real path.
     // Line numbers match the real file (styleBlocksAsCss keeps them), so the

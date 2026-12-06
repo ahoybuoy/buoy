@@ -123,7 +123,9 @@ export async function runSingleSourceOrRemoteCheck(
 
     const sourceAsset = await loadAsset(sourceRef, tempRoot, remoteOpts);
     const sourceNameRef = sourceAsset.resolvedUrl || sourceRef;
-    const sourceExt = extname(inferFilename(sourceNameRef, sourceAsset.contentType)) || inferExtensionFromContent(sourceAsset.content) || ".txt";
+    // Staged with a lower-case extension, so every scanner's "**/*.css"-style
+    // pattern matches it on Linux too.
+    const sourceExt = (extname(inferFilename(sourceNameRef, sourceAsset.contentType)) || inferExtensionFromContent(sourceAsset.content) || ".txt").toLowerCase();
     const sourceRelPath = inferSourceRelativePath(sourceExt, fixture);
     const sourceAbsPath = resolve(tempRoot, sourceRelPath);
     await mkdir(dirnameSafe(sourceAbsPath), { recursive: true });
