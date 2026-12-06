@@ -12,6 +12,7 @@ import {
   inProjectPath,
   projectPathTarget,
   projectScansFile,
+  routePathCheck,
 } from "../check.js";
 import type { DriftSignal } from "@buoy-design/core";
 
@@ -152,6 +153,35 @@ describe("check command", () => {
       expect(projectScansFile(config, root, "src/app/page.test.tsx")).toBe(false);
       expect(projectScansFile(config, root, "docs/guide.md")).toBe(false);
       expect(projectScansFile(config, root, "src/Lambgoat.Web/wwwroot/lib/bootstrap/bootstrap.min.css")).toBe(false);
+    });
+
+    it("does not count a stylesheet the config excludes as read", () => {
+      // CodeRabbit on #51: checkStylesheets skips src/legacy/site.css, so the
+      // project scan would say "No drift detected" without reading it.
+      const root = project();
+      mkdirSync(join(root, "src/legacy"), { recursive: true });
+      writeFileSync(join(root, "src/legacy/site.css"), "a { color: #123456; }\n");
+      const config = { sources: { react: { enabled: true, include: ["src/**/*.tsx"], exclude: ["**/legacy/**"] } } } as never;
+      expect(projectScansFile(config, root, "src/legacy/site.css")).toBe(false);
+      expect(projectScansFile(config, root, "src/Lambgoat.Web/wwwroot/css/home-redesign.css")).toBe(true);
+    });
+
+    it("checks a file with --tokens or --strict-remote on its own, and refuses them for a project check", () => {
+      // CodeRabbit on #51: the project scan reads neither flag, so
+      // `buoy drift check src/App.tsx --tokens external.css` ignored it.
+      const root = project();
+      const config = { sources: { react: { enabled: true, include: ["src/**/*.tsx"] } } } as never;
+      const file = { root, path: "src/Lambgoat.Web/wwwroot/css/home-redesign.css" };
+      expect(routePathCheck(config, file, {})).toBe("project");
+      expect(routePathCheck(config, file, { tokens: "external.css" })).toBe("single-source");
+      expect(routePathCheck(config, file, { strictRemote: true })).toBe("single-source");
+      expect(routePathCheck(config, { root, path: "docs/guide.md" }, {})).toBe("single-source");
+      // A folder, the whole project or --staged: the flags cannot apply.
+      expect(() => routePathCheck(config, { root, path: "src" }, { tokens: "external.css" })).toThrow(/--tokens and --strict-remote/);
+      expect(() => routePathCheck(config, null, { strictRemote: true })).toThrow(/--tokens and --strict-remote/);
+      expect(() => routePathCheck(config, file, { staged: true, tokens: "x.css" })).toThrow(/--tokens and --strict-remote/);
+      expect(routePathCheck(config, { root, path: "src" }, {})).toBe("project");
+      expect(routePathCheck(config, null, { staged: true })).toBe("project");
     });
 
     it("matches a path and everything under it", () => {

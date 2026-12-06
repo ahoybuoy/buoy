@@ -14,6 +14,7 @@ import {
   DriftAnalysisService,
   hasDriftsAboveThreshold,
   calculateDriftSummary,
+  configuredExcludes,
 } from "../services/drift-analysis.js";
 import {
   classifyCheckInput,
@@ -210,7 +211,8 @@ export function projectPathTarget(target: string, cwd: string = process.cwd()): 
 export function projectScansFile(config: BuoyConfig, root: string, path: string): boolean {
   const abs = resolve(root, path);
   if (existsSync(abs) && statSync(abs).isDirectory()) return true;
-  if (isCheckedStylesheet(path)) return true;
+  // The stylesheet check skips what a source excludes (checkStylesheets).
+  if (isCheckedStylesheet(path, configuredExcludes(config))) return true;
   const match = (patterns: unknown) =>
     Array.isArray(patterns) && patterns.some((p) => typeof p === "string" && minimatch(path, p, { dot: true }));
   for (const source of Object.values(config.sources ?? {}) as Array<Record<string, unknown> | undefined>) {
@@ -218,6 +220,30 @@ export function projectScansFile(config: BuoyConfig, root: string, path: string)
     if ((match(source.include) || match(source.files)) && !match(source.exclude)) return true;
   }
   return false;
+}
+
+/**
+ * Where a check runs: the project scan, or the single-source check that
+ * reads a file on its own. `--tokens` and `--strict-remote` belong to the
+ * single-source check and the project scan reads neither, so a file that
+ * carries them is checked on its own, and a project, folder or --staged
+ * check refuses them rather than ignore them.
+ */
+export function routePathCheck(
+  config: BuoyConfig,
+  target: { root: string; path: string } | null,
+  options: { staged?: boolean; tokens?: string; strictRemote?: boolean },
+): "project" | "single-source" {
+  const singleSourceFlags = Boolean(options.tokens || options.strictRemote);
+  if (target && target.path !== "" && !options.staged) {
+    const abs = resolve(target.root, target.path);
+    const folder = existsSync(abs) && statSync(abs).isDirectory();
+    if (!folder && (singleSourceFlags || !projectScansFile(config, target.root, target.path))) return "single-source";
+  }
+  if (singleSourceFlags) {
+    throw new Error("--tokens and --strict-remote apply to a single file or URL check; a project, folder or --staged check uses the project's own tokens and config");
+  }
+  return "project";
 }
 
 /** Is this project-relative file the path, or inside it? */
@@ -440,8 +466,8 @@ export function createCheckCommand(): Command {
 
         // A file in the project that none of its sources read (a .tsx outside
         // the include globs, a README) would pass without being looked at:
-        // check it on its own, as before.
-        if (pathTarget && pathTarget.path !== "" && !options.staged && !projectScansFile(config, pathTarget.root, pathTarget.path)) {
+        // check it on its own, as before. So is a file given --tokens.
+        if (routePathCheck(config, pathTarget, options) === "single-source") {
           await runSingleSource();
           return;
         }
