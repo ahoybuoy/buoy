@@ -27,6 +27,7 @@ import {
   type ScanReportInput,
 } from "../cloud/index.js";
 import { ScanOrchestrator } from "../scan/orchestrator.js";
+import { committedColorFiles, countBySeverity, formatCheckReport } from "../services/check-report.js";
 import { calculateHealthScorePillar } from "@buoy-design/core";
 import { gatherHealthMetrics } from "./show.js";
 
@@ -220,6 +221,36 @@ function calculateMaturityScore(tokenCount: number, driftCount: number): number 
   return Math.max(0, Math.min(100, score));
 }
 
+/**
+ * The text result: every value on its line (see check-report.ts), then
+ * pass or fail with counts of values, not of grouped findings.
+ */
+export function printCheckResult(
+  drifts: DriftSignal[],
+  exitCode: number,
+  failOn: Severity | "none",
+  report: Omit<Parameters<typeof formatCheckReport>[0], "drifts"> = {},
+): void {
+  const counts = countBySeverity(drifts);
+  if (counts.total === 0) {
+    console.log("+ No drift detected");
+    return;
+  }
+  for (const line of formatCheckReport({ drifts, ...report })) console.log(line);
+  console.log("");
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const breakdown = (["critical", "warning", "info"] as const)
+    .filter((sev) => counts[sev] > 0)
+    .map((sev) => `${counts[sev]} ${sev}`)
+    .join(", ");
+  if (exitCode === 0) {
+    const threshold = failOn === "none" ? "--fail-on none" : `none at ${failOn} or above`;
+    console.log(`+ Check passed: ${plural(counts.total, "finding")} (${breakdown}), ${threshold}`);
+  } else {
+    console.log(`x Drift detected: ${plural(counts.total, "finding")} (${breakdown}), --fail-on ${failOn}`);
+  }
+}
+
 export function createCheckCommand(): Command {
   const cmd = new Command("check")
     .description("Fast drift check for pre-commit hooks")
@@ -331,29 +362,7 @@ export function createCheckCommand(): Command {
             console.log(`Context: ${remoteResult.sourceContext.mode}`);
             console.log("");
 
-            if (exitCode === 0) {
-              if (summary.total === 0) {
-                console.log("+ No drift detected");
-              } else {
-                console.log(`+ Check passed (${summary.total} drift${summary.total !== 1 ? "s" : ""} below threshold)`);
-              }
-            } else {
-              console.log("x Drift detected");
-              console.log("");
-              console.log(`  Critical: ${summary.critical}`);
-              console.log(`  Warning:  ${summary.warning}`);
-              console.log(`  Info:     ${summary.info}`);
-              if (options.verbose && drifts.length > 0) {
-                console.log("");
-                console.log("Issues:");
-                for (const drift of drifts.slice(0, 10)) {
-                  const sev = drift.severity === "critical" ? "!" : drift.severity === "warning" ? "~" : "i";
-                  const loc = drift.source.location ? ` (${drift.source.location})` : "";
-                  console.log(`  [${sev}] ${drift.source.entityName}: ${drift.message}${loc}`);
-                }
-                if (drifts.length > 10) console.log(`  ... and ${drifts.length - 10} more`);
-              }
-            }
+            printCheckResult(drifts, exitCode, failOn, { limit: options.verbose ? Infinity : undefined });
           }
 
           flushAndExit(exitCode);
@@ -577,46 +586,14 @@ export function createCheckCommand(): Command {
 
         // Default text format
         if (!options.quiet) {
-          if (exitCode === 0) {
-            if (summary.total === 0) {
-              console.log("+ No drift detected");
-            } else {
-              console.log(
-                `+ Check passed (${summary.total} drift${summary.total !== 1 ? "s" : ""} below threshold)`,
-              );
-            }
-          } else {
-            console.log("x Drift detected");
-            console.log("");
-            console.log(`  Critical: ${summary.critical}`);
-            console.log(`  Warning:  ${summary.warning}`);
-            console.log(`  Info:     ${summary.info}`);
-
-            if (options.verbose) {
-              console.log("");
-              console.log("Issues:");
-              for (const drift of drifts.slice(0, 10)) {
-                const sev =
-                  drift.severity === "critical"
-                    ? "!"
-                    : drift.severity === "warning"
-                      ? "~"
-                      : "i";
-                const loc = drift.source.location
-                  ? ` (${drift.source.location})`
-                  : "";
-                console.log(
-                  `  [${sev}] ${drift.source.entityName}: ${drift.message}${loc}`,
-                );
-              }
-              if (drifts.length > 10) {
-                console.log(`  ... and ${drifts.length - 10} more`);
-              }
-            }
-
-            console.log("");
-            console.log("Run `buoy show drift` for details");
-          }
+          printCheckResult(drifts, exitCode, failOn, {
+            tokens: result.tokens,
+            unloadedTokenFiles: result.unloadedTokenFiles,
+            // "Never used" is judged against the last commit, so only for staged changes.
+            committedColors: options.staged ? committedColorFiles(projectRoot) : null,
+            limit: options.verbose ? Infinity : undefined,
+            moreHint: `buoy drift check${options.staged ? " --staged" : ""} --json lists every value`,
+          });
 
           if (noted.length > 0) {
             console.log("");

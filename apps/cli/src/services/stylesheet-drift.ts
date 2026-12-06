@@ -117,6 +117,7 @@ export function stylesheetIssuesToDrifts(issues: FileIssue[], projectRoot: strin
       message: `Hardcoded ${kinds.join(" / ")} in ${path}: ${shown}.`,
       details: {
         affectedFiles: list.map((i) => `${KIND[i.type] ?? i.type}: ${i.current} (line ${i.line})`),
+        values: list.map((i) => ({ line: i.line, property: KIND[i.type] ?? i.type, value: i.current, ...(i.suggested ? { token: i.suggested } : {}) })),
         tokenSuggestions: withToken.length ? [...new Set(withToken.map((i) => `${i.current} → ${i.suggested}`))] : undefined,
         suggestions: [withToken.length ? "Replace each value with the token that already has it" : "Use a design token instead of the literal value"],
       },

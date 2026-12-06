@@ -107,20 +107,23 @@ export interface BuildSnapshotInput {
 }
 
 /**
- * "backgroundColor: #f9f9f9 (line 665)", "p-[13px] (line 4)", "colour: #fff (line 3)"
+ * "backgroundColor: #f9f9f9 (line 665)", "p-[13px] (line 4)", "colour: #fff (line 3)",
+ * "font size: 19px (line 3)", "color: #fff (app/page.tsx:12)"
  * → { property, value, line }
  */
 export function parseAffectedEntry(entry: string): SnapshotValue | null {
-  const line = /\(line (\d+)\)\s*$/.exec(entry);
-  const body = entry.replace(/\s*\(line \d+\)\s*$/, "").trim();
+  const located = /\s*\((?:line (\d+)|[^()\s]+:(\d+)(?::\d+)?)\)\s*$/.exec(entry);
+  const lineText = located?.[1] ?? located?.[2];
+  const line = lineText ? Number(lineText) : undefined;
+  const body = (located ? entry.slice(0, located.index) : entry).trim();
   if (!body) return null;
   const arbitrary = /^([!\w:-]*?)-?\[([^\]]+)\]$/.exec(body.split(/\s+/).pop()!);
   if (arbitrary && !body.includes(":")) {
-    return { property: arbitrary[1] || undefined, value: arbitrary[2]!.replace(/_/g, " "), line: line ? Number(line[1]) : undefined };
+    return { property: arbitrary[1] || undefined, value: arbitrary[2]!.replace(/_/g, " "), line };
   }
-  const kv = /^([\w-]+)\s*:\s*(.+)$/.exec(body);
-  if (kv) return { property: kv[1], value: kv[2]!.trim(), line: line ? Number(line[1]) : undefined };
-  return { value: body, line: line ? Number(line[1]) : undefined };
+  const kv = /^(\w[\w -]*?)\s*:\s*(.+)$/.exec(body);
+  if (kv) return { property: kv[1], value: kv[2]!.trim(), line };
+  return { value: body, line };
 }
 
 function locate(loc: string | undefined): { path?: string; line?: number } {

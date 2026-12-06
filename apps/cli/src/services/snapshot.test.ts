@@ -23,6 +23,11 @@ describe("parseAffectedEntry", () => {
     expect(parseAffectedEntry("p-[13px] (line 4)")).toEqual({ property: "p", value: "13px", line: 4 });
     expect(parseAffectedEntry("bg-[#fdfae6] (line 2)")).toEqual({ property: "bg", value: "#fdfae6", line: 2 });
   });
+  it("reads stylesheet labels with spaces and path:line locations", () => {
+    expect(parseAffectedEntry("font size: 19px (line 3)")).toEqual({ property: "font size", value: "19px", line: 3 });
+    expect(parseAffectedEntry("colour: rgba(0,0,0,.82) (line 9)")).toEqual({ property: "colour", value: "rgba(0,0,0,.82)", line: 9 });
+    expect(parseAffectedEntry("color: #fff (app/page.tsx:12)")).toEqual({ property: "color", value: "#fff", line: 12 });
+  });
   it("keeps anything else as a bare value", () => {
     expect(parseAffectedEntry("1.5rem")).toEqual({ value: "1.5rem", line: undefined });
     expect(parseAffectedEntry("  ")).toBeNull();
