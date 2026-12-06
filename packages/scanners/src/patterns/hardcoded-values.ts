@@ -183,6 +183,17 @@ export function isDesignToken(value: string): boolean {
 }
 
 /**
+ * The file line of a position in `text`, which starts on `firstLine` of the
+ * file. Vue, Svelte and Angular record each template write as "line N" so a
+ * check limited to changed lines can judge every write on its own.
+ */
+export function lineAt(text: string, index: number, firstLine = 1): number {
+  let line = firstLine;
+  for (let i = 0; i < index && i < text.length; i++) if (text.charCodeAt(i) === 10) line++;
+  return line;
+}
+
+/**
  * Determine if a CSS value is hardcoded and what type it is.
  * Returns null if the value is a design token or variable.
  *

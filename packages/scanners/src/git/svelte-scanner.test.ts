@@ -48,7 +48,9 @@ describe('SvelteComponentScanner', () => {
       const result = await scanner.scan();
       const values = (result.items[0]!.metadata.hardcodedValues || []).filter((v) => v.value === '#123456');
       expect(values).toHaveLength(1);
-      expect([values[0]!.location, ...(values[0]!.alsoAt ?? [])]).toHaveLength(2);
+      // Each write's own line (both used to read "template"), so a check
+      // limited to changed lines can tell them apart (CodeRabbit on #49).
+      expect([values[0]!.location, ...(values[0]!.alsoAt ?? [])]).toEqual(['line 5', 'line 6']);
     });
   });
 

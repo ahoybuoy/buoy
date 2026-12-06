@@ -65,7 +65,8 @@ export class StatusComponent {}
       const result = await scanner.scan();
       const values = (result.items[0]!.metadata.hardcodedValues || []).filter((v) => v.value === '#123456');
       expect(values).toHaveLength(1);
-      expect([values[0]!.location, ...(values[0]!.alsoAt ?? [])]).toHaveLength(2);
+      // The inline template's line in the .ts file (both used to read "template").
+      expect([values[0]!.location, ...(values[0]!.alsoAt ?? [])]).toEqual(['line 5', 'line 5']);
     });
   });
 

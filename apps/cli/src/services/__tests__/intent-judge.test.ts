@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { Component } from "@buoy-design/core";
 import { IntentJudge, formatNotedLine, summarizeNoted } from "../intent-judge.js";
 import { lineOfLocation, withoutDeliberateValues } from "../drift-analysis.js";
+import { SvelteComponentScanner } from "@buoy-design/scanners";
 
 function repo(files: Record<string, string>, message = "initial"): string {
   const dir = mkdtempSync(join(tmpdir(), "buoy-intent-"));
@@ -115,6 +116,25 @@ describe("withoutDeliberateValues", () => {
     expect(withoutDeliberateValues(component("line 2", ["line 4", "line 5"]), staged).metadata.hardcodedValues).toEqual([
       { type: "color", value: "#123456", property: "color", location: "line 5" },
     ]);
+  });
+
+  it("counts only the template writes in --staged scope", async () => {
+    // CodeRabbit on #49: Svelte, Vue and Angular wrote "template" for every
+    // write, so a check of line 5 alone also counted the repeat on line 6.
+    const dir = mkdtempSync(join(tmpdir(), "buoy-svelte-scope-"));
+    writeFileSync(join(dir, "Status.svelte"), [
+      "<script lang=\"ts\">",
+      "  export let open = true;",
+      "</script>",
+      "",
+      "<span style=\"color: #123456\">Open</span>",
+      "<span style=\"color: #123456\">Closed</span>",
+      "",
+    ].join("\n"));
+    const [component] = (await new SvelteComponentScanner({ projectRoot: dir, include: ["*.svelte"] }).scan()).items;
+    const staged = new IntentJudge(dir, { history: false, scope: new Map([["Status.svelte", new Set([5])]]) });
+    const values = withoutDeliberateValues(component!, staged).metadata.hardcodedValues ?? [];
+    expect(values.filter((v) => v.value === "#123456").map((v) => [v.location, v.alsoAt])).toEqual([["line 5", undefined]]);
   });
 
   it("parses the location formats scanners write", () => {

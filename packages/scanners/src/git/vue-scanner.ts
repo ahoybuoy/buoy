@@ -7,7 +7,7 @@ import {
   extractBalancedBraces,
   parseTypeScriptInterfaceProps,
 } from "../utils/parser-utils.js";
-import { getHardcodedValueType } from "../patterns/index.js";
+import { getHardcodedValueType, lineAt } from "../patterns/index.js";
 import { existsSync } from "fs";
 import {
   createScannerSignalCollector,
@@ -1414,6 +1414,9 @@ export class VueComponentScanner extends SignalAwareScanner<Component, VueScanne
     if (!templateMatch) return hardcoded;
 
     const template = templateMatch[1] || "";
+    // Where the template's text starts in the file, for each write's line.
+    const templateStart = templateMatch.index! + templateMatch[0].indexOf(">") + 1;
+    const lineOf = (at: number) => lineAt(content, templateStart + at);
 
     // Pattern 1: Inline style attribute: style="color: #FF0000; padding: 16px"
     const inlineStyleRegex = /style="([^"]+)"/g;
@@ -1430,14 +1433,15 @@ export class VueComponentScanner extends SignalAwareScanner<Component, VueScanne
             const trimmedValue = value.trim();
             const hardcodedType = getHardcodedValueType(property, trimmedValue);
             if (hardcodedType) {
+              const line = lineOf(match.index + match[0].indexOf(styleContent) + propMatch.index);
               hardcoded.push({
                 type: hardcodedType,
                 value: trimmedValue,
                 property,
-                location: "template",
+                location: `line ${line}`,
               });
               // Emit signal for hardcoded value
-              signalCollector?.collectFromValue(trimmedValue, property, 1);
+              signalCollector?.collectFromValue(trimmedValue, property, line);
             }
           }
         }
@@ -1457,14 +1461,15 @@ export class VueComponentScanner extends SignalAwareScanner<Component, VueScanne
           if (property && value) {
             const hardcodedType = getHardcodedValueType(property, value);
             if (hardcodedType) {
+              const line = lineOf(match.index + match[0].indexOf(bindingContent) + propMatch.index);
               hardcoded.push({
                 type: hardcodedType,
                 value,
                 property,
-                location: "template",
+                location: `line ${line}`,
               });
               // Emit signal for hardcoded value
-              signalCollector?.collectFromValue(value, property, 1);
+              signalCollector?.collectFromValue(value, property, line);
             }
           }
         }

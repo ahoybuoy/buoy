@@ -63,7 +63,8 @@ describe('VueComponentScanner', () => {
       const result = await scanner.scan();
       const values = (result.items[0]!.metadata.hardcodedValues || []).filter((v) => v.value === '#123456');
       expect(values).toHaveLength(1);
-      expect([values[0]!.location, ...(values[0]!.alsoAt ?? [])]).toHaveLength(2);
+      // Each write's own line in the .vue file (both used to read "template").
+      expect([values[0]!.location, ...(values[0]!.alsoAt ?? [])]).toEqual(['line 3', 'line 4']);
     });
   });
 

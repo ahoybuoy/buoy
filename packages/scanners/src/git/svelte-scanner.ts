@@ -12,7 +12,7 @@ import {
   extractBalancedBraces,
   extractBalancedExpression,
 } from "../utils/parser-utils.js";
-import { getHardcodedValueType } from "../patterns/index.js";
+import { getHardcodedValueType, lineAt } from "../patterns/index.js";
 import {
   createScannerSignalCollector,
   type ScannerSignalCollector,
@@ -873,14 +873,15 @@ export class SvelteComponentScanner extends SignalAwareScanner<
             const trimmedValue = value.trim();
             const hardcodedType = getHardcodedValueType(property, trimmedValue);
             if (hardcodedType) {
+              const line = lineAt(content, match.index + match[0].indexOf(styleContent) + propMatch.index);
               hardcoded.push({
                 type: hardcodedType,
                 value: trimmedValue,
                 property,
-                location: "template",
+                location: `line ${line}`,
               });
               // Emit signal for hardcoded value
-              signalCollector?.collectFromValue(trimmedValue, property, 1);
+              signalCollector?.collectFromValue(trimmedValue, property, line);
             }
           }
         }
@@ -894,14 +895,15 @@ export class SvelteComponentScanner extends SignalAwareScanner<
       if (property && value) {
         const hardcodedType = getHardcodedValueType(property, value);
         if (hardcodedType) {
+          const line = lineAt(content, match.index);
           hardcoded.push({
             type: hardcodedType,
             value,
             property,
-            location: "template",
+            location: `line ${line}`,
           });
           // Emit signal for hardcoded value
-          signalCollector?.collectFromValue(value, property, 1);
+          signalCollector?.collectFromValue(value, property, line);
         }
       }
     }
