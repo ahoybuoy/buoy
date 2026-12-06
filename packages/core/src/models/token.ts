@@ -197,20 +197,30 @@ export function fixedValueTokens<T extends DesignToken>(tokens: T[]): T[] {
 }
 
 /**
- * One key per value, to tell a value that changes from one spelled two
- * ways: #fff, #FFFFFF and #ffffffff are one colour (#ffffff80 is not).
- * Other values compare as written.
+ * One spelling per colour. Hex is lower-cased, 3 and 4 digits are expanded
+ * and an opaque alpha (ff) is dropped: #fff, #FFFF and #ffffffff are
+ * #ffffff, and #ffffff80 stays apart. Any other colour keeps its characters
+ * with its spacing made uniform: rgba( 0, 0, 0, .5 ) is rgba(0,0,0,.5), and
+ * rgb(1 23 4) is not rgb(12 3 4).
  */
-export function tokenValueKey(value: unknown): string {
-  const v = value as { type?: unknown; hex?: unknown } | null;
-  if (v && v.type === 'color' && typeof v.hex === 'string') {
-    const h = v.hex.trim().toLowerCase();
-    if (!/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.test(h)) return `color:${h.replace(/\s+/g, '')}`;
+export function canonicalColor(text: string): string {
+  const h = text.trim().toLowerCase();
+  if (/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.test(h)) {
     let digits = h.slice(1);
     if (digits.length <= 4) digits = [...digits].map((c) => c + c).join('');
     if (digits.length === 8 && digits.endsWith('ff')) digits = digits.slice(0, 6);
-    return `color:#${digits}`;
+    return `#${digits}`;
   }
+  return h.replace(/\s+/g, ' ').replace(/ ?([(),/]) ?/g, '$1');
+}
+
+/**
+ * One key per value, to tell a value that changes from one spelled two
+ * ways: colours compare by canonicalColor. Other values compare as written.
+ */
+export function tokenValueKey(value: unknown): string {
+  const v = value as { type?: unknown; hex?: unknown } | null;
+  if (v && v.type === 'color' && typeof v.hex === 'string') return `color:${canonicalColor(v.hex)}`;
   return JSON.stringify(value);
 }
 

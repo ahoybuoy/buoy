@@ -10,7 +10,7 @@
  */
 import { execFileSync } from "node:child_process";
 import type { DesignToken, DriftSignal, Severity } from "@buoy-design/core";
-import { isVendoredPath } from "@buoy-design/core";
+import { canonicalColor, isVendoredPath } from "@buoy-design/core";
 import { parseAffectedEntry } from "./snapshot.js";
 import { describeUnloadedTokenFile, tokenSourcePath, type UnloadedTokenFile } from "../scan/token-reach.js";
 
@@ -32,14 +32,13 @@ export function isColorValue(value: string): boolean {
   return COLOR.test(value.trim());
 }
 
-/** #FFF, #ffffff and #ffffffff are one colour; rgba( 0, 0, 0, .5 ) and rgba(0,0,0,.5) too. */
+/**
+ * #FFF, #ffffff and #ffffffff are one colour; rgba( 0, 0, 0, .5 ) and
+ * rgba(0,0,0,.5) too; rgb(1 23 4) and rgb(12 3 4) are not. The same rule
+ * as token values (canonicalColor).
+ */
 export function normalizeColor(value: string): string {
-  const v = value.trim().toLowerCase();
-  if (!v.startsWith("#")) return v.replace(/\s+/g, "");
-  let hex = v.slice(1);
-  if (hex.length === 3 || hex.length === 4) hex = [...hex].map((c) => c + c).join("");
-  if (hex.length === 8 && hex.endsWith("ff")) hex = hex.slice(0, 6);
-  return `#${hex}`;
+  return canonicalColor(value);
 }
 
 function driftFile(drift: DriftSignal): string {

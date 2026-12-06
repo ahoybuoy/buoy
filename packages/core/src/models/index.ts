@@ -57,6 +57,7 @@ export {
   tokensMatch,
   fixedValueTokens,
   tokenValueKey,
+  canonicalColor,
 } from './token.js';
 
 export type {

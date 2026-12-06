@@ -1,6 +1,7 @@
 // packages/core/src/models/token.test.ts
 import { describe, it, expect } from 'vitest';
 import {
+  canonicalColor,
   createTokenId,
   fixedValueTokens,
   normalizeTokenName,
@@ -228,5 +229,25 @@ describe('fixedValueTokens (CodeRabbit on #51)', () => {
   it('still drops a token whose colour or alpha really changes', () => {
     expect(fixedValueTokens([colour('--color-text', '#ffffff', ['#000'])])).toEqual([]);
     expect(fixedValueTokens([colour('--color-text', '#ffffff', ['#ffffff80'])])).toEqual([]);
+  });
+
+  it('keeps the digits of a colour function apart', () => {
+    // CodeRabbit on #52: every space was stripped, so rgb(1 23 4) and
+    // rgb(12 3 4) were one key, and a real theme change read as one value.
+    expect(fixedValueTokens([colour('--color-text', 'rgb(1 23 4)', ['rgb(12 3 4)'])])).toEqual([]);
+    expect(fixedValueTokens([colour('--color-text', 'rgba(0, 0, 0, .5)', ['rgba( 0,0,0, .5 )'])])).toHaveLength(1);
+  });
+});
+
+describe('canonicalColor', () => {
+  it('spells a colour one way and keeps different colours apart', () => {
+    expect(canonicalColor('#FFF')).toBe('#ffffff');
+    expect(canonicalColor('#ffff')).toBe('#ffffff');
+    expect(canonicalColor('#ffffffff')).toBe('#ffffff');
+    expect(canonicalColor('#ffffff80')).toBe('#ffffff80');
+    expect(canonicalColor(' RGBA( 0, 0, 0, .5 ) ')).toBe('rgba(0,0,0,.5)');
+    expect(canonicalColor('rgb(1 23 4)')).toBe('rgb(1 23 4)');
+    expect(canonicalColor('rgb(12 3 4)')).toBe('rgb(12 3 4)');
+    expect(canonicalColor('hsl(210  40%   50% / .5)')).toBe('hsl(210 40% 50%/.5)');
   });
 });

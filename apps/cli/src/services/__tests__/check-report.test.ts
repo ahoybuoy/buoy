@@ -162,6 +162,9 @@ describe("colour identity", () => {
     expect(normalizeColor("#FFF")).toBe("#ffffff");
     expect(normalizeColor("#ffffffff")).toBe("#ffffff");
     expect(normalizeColor("rgba( 0, 0, 0, .82 )")).toBe("rgba(0,0,0,.82)");
+    // CodeRabbit on #52 (tokenValueKey had the same rule): stripping every
+    // space made rgb(1 23 4) and rgb(12 3 4) one colour.
+    expect(normalizeColor("rgb(1 23 4)")).not.toBe(normalizeColor("rgb(12 3 4)"));
     const committed = new Map([["#ffbf00", new Set(["Index.cshtml"])]]);
     expect(newColors([{ file: "a.css", label: "colour", value: "#FFBF00", severity: "warning" }], committed)).toEqual([]);
   });
