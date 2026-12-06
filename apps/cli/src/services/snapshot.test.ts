@@ -19,9 +19,20 @@ describe("parseAffectedEntry", () => {
   it("reads property: value (line n)", () => {
     expect(parseAffectedEntry("backgroundColor: #f9f9f9 (line 665)")).toEqual({ property: "backgroundColor", value: "#f9f9f9", line: 665 });
   });
+  it("reads Tailwind arbitrary values with variants as one class", () => {
+    // Read as "md: bg-[#d77d00]", a new colour in a responsive class was not a colour at all.
+    expect(parseAffectedEntry("md:bg-[#d77d00] (line 2)")).toEqual({ property: "bg", value: "#d77d00", line: 2 });
+    expect(parseAffectedEntry("dark:hover:text-[#111] (src/a.tsx:3)")).toEqual({ property: "text", value: "#111", line: 3 });
+    expect(parseAffectedEntry("color: #fff (line 12)")).toEqual({ property: "color", value: "#fff", line: 12 });
+  });
   it("reads Tailwind arbitrary values", () => {
     expect(parseAffectedEntry("p-[13px] (line 4)")).toEqual({ property: "p", value: "13px", line: 4 });
     expect(parseAffectedEntry("bg-[#fdfae6] (line 2)")).toEqual({ property: "bg", value: "#fdfae6", line: 2 });
+  });
+  it("reads stylesheet labels with spaces and path:line locations", () => {
+    expect(parseAffectedEntry("font size: 19px (line 3)")).toEqual({ property: "font size", value: "19px", line: 3 });
+    expect(parseAffectedEntry("colour: rgba(0,0,0,.82) (line 9)")).toEqual({ property: "colour", value: "rgba(0,0,0,.82)", line: 9 });
+    expect(parseAffectedEntry("color: #fff (app/page.tsx:12)")).toEqual({ property: "color", value: "#fff", line: 12 });
   });
   it("keeps anything else as a bare value", () => {
     expect(parseAffectedEntry("1.5rem")).toEqual({ value: "1.5rem", line: undefined });

@@ -29,6 +29,22 @@ const OG_IMPORT = /from\s+['"](next\/og|@vercel\/og|satori)['"]/;
 // else's design, not the project's.
 const THIRD_PARTY_CSS = /(^|\/)(normalize|reset|preflight|sanitize|modern-normalize|prism[\w-]*|hljs[\w-]*|highlight[\w-]*|github-(dark|light)[\w-]*|one-(dark|light)|dracula|monokai|solarized[\w-]*|nord)\.(css|scss)$/i;
 
+// Libraries copied into the repo and build output. Font Awesome under
+// assets/vendor/, libman's wwwroot/lib/ and bundles like site.min.css (a copy
+// of site.css) are someone else's design or a duplicate of the project's own.
+// lib/ counts only under a static web root: src/lib/ is app code (SvelteKit).
+const VENDOR_PATH = /(^|\/)(vendors?|third[_-]?party|thirdparty|bower_components|node_modules|jspm_packages)(\/|$)|(^|\/)(wwwroot|public|static|assets)\/(lib|libs)(\/|$)/i;
+const MINIFIED_PATH = /\.min\.(css|js|mjs)$/i;
+
+/**
+ * A vendored library or a minified build artifact. Token extraction, drift
+ * and agent context skip these unless a config names the file.
+ */
+export function isVendoredPath(path: string): boolean {
+  const p = path.replace(/\\/g, "/");
+  return VENDOR_PATH.test(p) || MINIFIED_PATH.test(p);
+}
+
 // SVG drawing elements. A file whose markup is only these is artwork.
 const SVG_TAGS = new Set([
   "svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "defs", "use", "symbol",
@@ -52,7 +68,7 @@ export function classifyFileContext(path: string, content?: string): ExemptFileC
   const p = path.replace(/\\/g, "/");
   if (TEST_PATH.test(p)) return "test-or-story";
   if (EXAMPLE_PATH.test(p)) return "example-or-demo";
-  if (THIRD_PARTY_CSS.test(p)) return "third-party";
+  if (THIRD_PARTY_CSS.test(p) || isVendoredPath(p)) return "third-party";
   if (EMAIL_PATH.test(p) || (content && EMAIL_IMPORT.test(content))) return "email";
   if (OG_PATH.test(p) || (content && OG_IMPORT.test(content))) return "og-image";
   if (ARTWORK_PATH.test(p)) return "artwork";

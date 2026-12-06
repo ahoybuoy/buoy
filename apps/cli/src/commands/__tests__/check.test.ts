@@ -1,11 +1,17 @@
 // apps/cli/src/commands/__tests__/check.test.ts
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { execSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   getStagedFiles,
   filterScannableFiles,
   isFromStagedFile,
   formatAiFeedback,
+  inProjectPath,
+  projectPathTarget,
+  projectScansFile,
 } from "../check.js";
 import type { DriftSignal } from "@buoy-design/core";
 
@@ -101,6 +107,58 @@ describe("check command", () => {
       ];
       const result = filterScannableFiles(files);
       expect(result).toHaveLength(4);
+    });
+  });
+
+  // `buoy drift check src/Lambgoat.Web/wwwroot/css/home-redesign.css` failed
+  // with "Unsupported source type for drift check: src/remote-fixture.css":
+  // a file in the project was copied out alone, like a URL.
+  describe("projectPathTarget", () => {
+    const project = () => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "buoy-check-target-")));
+      writeFileSync(join(root, ".buoy.yaml"), "project:\n  name: lambgoat-website\n");
+      mkdirSync(join(root, "src/Lambgoat.Web/wwwroot/css"), { recursive: true });
+      writeFileSync(join(root, "src/Lambgoat.Web/wwwroot/css/home-redesign.css"), ".homepage-lead-image { background: #292929; }\n");
+      return root;
+    };
+
+    it("checks a file or folder in the project inside the project", () => {
+      const root = project();
+      expect(projectPathTarget("src/Lambgoat.Web/wwwroot/css/home-redesign.css", root)).toEqual({
+        root,
+        path: "src/Lambgoat.Web/wwwroot/css/home-redesign.css",
+      });
+      expect(projectPathTarget("css", join(root, "src/Lambgoat.Web/wwwroot"))).toEqual({ root, path: "src/Lambgoat.Web/wwwroot/css" });
+      expect(projectPathTarget(".", root)).toEqual({ root, path: "" });
+    });
+
+    it("leaves files outside the project and missing paths to the single-source check", () => {
+      const root = project();
+      const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), "buoy-check-elsewhere-")));
+      writeFileSync(join(elsewhere, "a.css"), "a { color: #111; }\n");
+      expect(projectPathTarget(join(elsewhere, "a.css"), root)).toBeNull();
+      expect(projectPathTarget("src/missing.css", root)).toBeNull();
+    });
+
+    it("sends a project file no source reads to the single-source check", () => {
+      const root = project();
+      const config = { sources: { react: { enabled: true, include: ["src/**/*.tsx"], exclude: ["**/*.test.tsx"] } } } as never;
+      expect(projectScansFile(config, root, "src/Lambgoat.Web/wwwroot/css/home-redesign.css")).toBe(true);
+      expect(projectScansFile(config, root, "src/Lambgoat.Web")).toBe(true);
+      expect(projectScansFile(config, root, "src/app/page.tsx")).toBe(true);
+      // Outside the include globs, excluded, or a type no source reads: the
+      // project scan would print "No drift detected" without reading it.
+      expect(projectScansFile(config, root, "app/page.tsx")).toBe(false);
+      expect(projectScansFile(config, root, "src/app/page.test.tsx")).toBe(false);
+      expect(projectScansFile(config, root, "docs/guide.md")).toBe(false);
+      expect(projectScansFile(config, root, "src/Lambgoat.Web/wwwroot/lib/bootstrap/bootstrap.min.css")).toBe(false);
+    });
+
+    it("matches a path and everything under it", () => {
+      expect(inProjectPath("src/Lambgoat.Web/wwwroot/css/home-redesign.css", "src/Lambgoat.Web/wwwroot/css")).toBe(true);
+      expect(inProjectPath("src/Lambgoat.Web/wwwroot/css/home-redesign.css", "src/Lambgoat.Web/wwwroot/css/home-redesign.css")).toBe(true);
+      expect(inProjectPath("src/Lambgoat.Web/wwwroot/css-old/site.css", "src/Lambgoat.Web/wwwroot/css")).toBe(false);
+      expect(inProjectPath("anything.css", "")).toBe(true);
     });
   });
 

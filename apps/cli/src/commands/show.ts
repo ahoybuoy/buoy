@@ -4,7 +4,8 @@ import { flushAndExit } from "./check.js";
 import chalk from "chalk";
 import { existsSync, readFileSync, readdirSync } from "fs";
 import { writeFileSync } from "fs";
-import { dirname, join } from "path";
+import { basename, dirname, join } from "path";
+import { formatShowSummary, newColorsThisWeek } from "../services/show-summary.js";
 import { homedir } from "os";
 import { loadConfig, getConfigPath } from "../config/loader.js";
 import { buildAutoConfig, detectMonorepo } from "../config/auto-detect.js";
@@ -27,6 +28,7 @@ import {
   formatAgent,
 } from "../output/formatters.js";
 import { ScanOrchestrator } from "../scan/orchestrator.js";
+import { describeUnloadedTokenFile } from "../scan/token-reach.js";
 import { DriftAnalysisService } from "../services/drift-analysis.js";
 import { driftHealthCounts } from "../services/health-metrics.js";
 import { classifyCheckInput, runSingleSourceOrRemoteCheck } from "../services/remote-check.js";
@@ -277,7 +279,12 @@ export function createShowCommand(): Command {
         );
 
         spin.stop();
-        console.log(JSON.stringify({ tokens: scanResult.tokens }, null, 2));
+        console.log(JSON.stringify({
+          tokens: scanResult.tokens,
+          ...(scanResult.unloadedTokenFiles?.length
+            ? { unusedTokenFiles: scanResult.unloadedTokenFiles.map((f) => ({ ...f, note: describeUnloadedTokenFile(f) })) }
+            : {}),
+        }, null, 2));
       } catch (err) {
         spin.stop();
         error(err instanceof Error ? err.message : String(err));
@@ -1698,11 +1705,13 @@ export function createShowCommand(): Command {
   // show all
   cmd
     .command("all")
-    .description("Show everything: components, tokens, drift, and health")
+    .description("Show everything: components, tokens, drift, and health (a summary on a terminal, JSON when piped or with --json)")
     .option("--json", "Output as JSON")
     .action(async (options, command) => {
       const parentOpts = command.parent?.opts() || {};
-      const json = options.json || parentOpts.json !== false;
+      // A person at a terminal gets a one-screen summary; agents, pipes and
+      // --json get the full JSON (1.3 MB on Lambgoat).
+      const json = options.json || parentOpts.json === true || !process.stdout.isTTY;
       if (json) setJsonMode(true);
 
       const spin = spinner("Gathering design system data...");
@@ -1772,6 +1781,9 @@ export function createShowCommand(): Command {
         const output = {
           components: scanResult.components,
           tokens: scanResult.tokens,
+          ...(scanResult.unloadedTokenFiles?.length
+            ? { unusedTokenFiles: scanResult.unloadedTokenFiles.map((f) => ({ ...f, note: describeUnloadedTokenFile(f) })) }
+            : {}),
           drift: {
             groups: aggregated.groups.map(g => ({
               id: g.id,
@@ -1809,6 +1821,22 @@ export function createShowCommand(): Command {
           },
           setup,
         };
+
+        if (!json) {
+          const summary = formatShowSummary({
+            projectName: config.project?.name || basename(projectRoot),
+            configured: !!getConfigPath(),
+            componentCount: scanResult.components.length,
+            frameworks: detected.filter((f) => f.scanner).map((f) => f.name),
+            tokens: scanResult.tokens,
+            unloadedTokenFiles: scanResult.unloadedTokenFiles,
+            drifts,
+            health: { score: healthResult.score, tier: healthResult.tier, suggestions: healthResult.suggestions },
+            newThisWeek: newColorsThisWeek(projectRoot, drifts),
+          });
+          for (const line of summary) console.log(line);
+          return;
+        }
 
         console.log(JSON.stringify(output, null, 2));
       } catch (err) {

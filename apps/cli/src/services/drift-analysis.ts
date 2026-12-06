@@ -41,6 +41,7 @@ import { minimatch } from "minimatch";
 import { readFile } from "fs/promises";
 import { existsSync } from "fs";
 import { dirname, extname, resolve } from "path";
+import type { UnloadedTokenFile } from "../scan/token-reach.js";
 
 /**
  * Finding types that proved unreliable in the 2026-09 audit of six well-known
@@ -147,6 +148,8 @@ export interface DriftAnalysisResult {
   tokenCount: number;
   /** Tokens found during the scan, used by safe-fix workflows. */
   tokens: DesignToken[];
+  /** Token stylesheets nothing loads (kept in `tokens` only when the config names them). */
+  unloadedTokenFiles: UnloadedTokenFile[];
   /** Number of drifts filtered out by ignore list */
   ignoredCount: number;
   /**
@@ -640,7 +643,7 @@ export class DriftAnalysisService {
 
     // Step 2: Scan tokens (before analysis, so suggestions can be generated)
     onProgress?.("Scanning tokens...");
-    const { tokens: scannedTokens } = await orchestrator.scanTokens({
+    const { tokens: scannedTokens, unloadedTokenFiles } = await orchestrator.scanTokens({
       onProgress,
     });
 
@@ -1077,6 +1080,7 @@ export class DriftAnalysisService {
       components,
       tokenCount: scannedTokens.length,
       tokens: scannedTokens,
+      unloadedTokenFiles: unloadedTokenFiles ?? [],
       ignoredCount,
       noted: [...judge.noted, ...vendored.noted],
       summary: calculateDriftSummary(drifts),

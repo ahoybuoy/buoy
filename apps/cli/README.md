@@ -8,7 +8,10 @@ Catch design drift before it ships. Buoy scans your codebase to find where AI-ge
 npx ahoybuoy show all
 ```
 
-This scans your project without requiring configuration.
+This scans your project without requiring configuration and prints a summary:
+the colors, font sizes and spacing your code hardcodes, how many of those
+values a token already holds, and the files with the most. Pipe it or add
+`--json` for the full data.
 
 ## What It Finds
 
@@ -20,7 +23,7 @@ This scans your project without requiring configuration.
 
 | Command            | Purpose                                       |
 | ------------------ | --------------------------------------------- |
-| `buoy show all`    | Scan for components, tokens, and drift        |
+| `buoy show all`    | Summary of components, tokens, and drift      |
 | `buoy drift check` | Pre-commit drift validation                   |
 | `buoy drift fix`   | Preview or apply drift fixes                  |
 | `buoy rescue`      | Measure, repair, guard, and prove improvement |

@@ -54,6 +54,7 @@ export {
   createTokenId,
   normalizeTokenName,
   tokensMatch,
+  fixedValueTokens,
 } from './token.js';
 
 export type {

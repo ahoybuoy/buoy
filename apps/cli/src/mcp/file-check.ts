@@ -11,6 +11,7 @@ import { minimatch } from "minimatch";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import type { DesignToken } from "@buoy-design/core";
+import { fixedValueTokens } from "@buoy-design/core";
 import {
   extractBorderWidthSignals,
   extractColorSignals,
@@ -363,7 +364,10 @@ function isUnitlessLineHeight(s: RawSignal): boolean {
 }
 
 /** Turn raw signals into issues, attaching the token that has the same value when one exists. */
-export function issuesFromSignals(signals: RawSignal[], tokens: DesignToken[]): FileIssue[] {
+export function issuesFromSignals(signals: RawSignal[], allTokens: DesignToken[]): FileIssue[] {
+  // Same rule as the cloud's suggestion builder: a token that changes value
+  // (a dark theme, a media query) is never offered for a fixed literal.
+  const tokens = fixedValueTokens(allTokens);
   const seen = new Set<string>();
   const issues: FileIssue[] = [];
   for (const s of signals) {
