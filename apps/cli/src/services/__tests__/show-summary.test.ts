@@ -106,8 +106,9 @@ describe("show all on a terminal (Lambgoat)", () => {
       "",
       // Was "no commit before 2026-11-28 used", which claims more than one
       // snapshot shows: a colour dropped earlier and brought back is listed
-      // too (CodeRabbit on #51).
-      "New this week: 2 colors the code did not use on 2026-11-28: #d77d00, #292929",
+      // too (CodeRabbit on #51). Then "the code did not use on 2026-11-28",
+      // which did not say which code that day (CodeRabbit on #52).
+      "New this week: 2 colors not in the last commit before 2026-11-28: #d77d00, #292929",
       "",
       "Next: 368 hardcoded values across your components — high density.",
       "",
@@ -136,5 +137,34 @@ describe("show all on a terminal (Lambgoat)", () => {
     expect(week?.colors).toEqual(["#d77d00", "#292929", "#fff", "rgba(0,0,0,.82)", "#dedede", "#999", "#eee", "#111"]);
     // Nothing that old: a repo whose history starts this week is not "new this week".
     expect(newColorsThisWeek(root, drifts, 30, new Date("2026-12-05T12:00:00Z"))).toBeNull();
+  });
+
+  it("compares with the last commit before the date it names", async () => {
+    // CodeRabbit on #52: the cut was a time of day (now minus 7 days) and the
+    // line names only the date, so a commit made earlier that day was the
+    // comparison. The cut is now the start of the date the line names.
+    const root = mkdtempSync(join(tmpdir(), "buoy-show-week-cut-"));
+    const git = (env: Record<string, string>, ...args: string[]) =>
+      execFileSync("git", args, { cwd: root, stdio: "ignore", env: { ...process.env, ...env } });
+    const at = (iso: string) => ({ GIT_AUTHOR_DATE: iso, GIT_COMMITTER_DATE: iso });
+    git({}, "init", "-q");
+    git({}, "config", "user.email", "t@example.com");
+    git({}, "config", "user.name", "t");
+    write(root, "src/Lambgoat.Web/Views/Home/Index.cshtml", INDEX_CSHTML);
+    git({}, "add", "-A");
+    git(at("2026-11-20T12:00:00Z"), "commit", "-q", "-m", "homepage");
+    write(root, "src/Lambgoat.Web/wwwroot/css/accent.css", ".accent { color: #d77d00; }\n");
+    git({}, "add", "-A");
+    git(at("2026-11-28T09:00:00Z"), "commit", "-q", "-m", "accent");
+    const drifts = await redesign(root);
+
+    const week = newColorsThisWeek(root, drifts, 7, new Date("2026-12-05T12:00:00Z"));
+    expect(week?.since).toBe("2026-11-28");
+    expect(week?.colors).toContain("#d77d00");
+    const lines = formatShowSummary({
+      projectName: "lambgoat-website", configured: false, componentCount: 1, frameworks: ["razor"],
+      tokens: TOKENS, drifts, health: { score: 40, tier: "OK", suggestions: [] }, newThisWeek: week,
+    });
+    expect(lines.find((l) => l.startsWith("New this week"))).toMatch(/^New this week: \d+ colors not in the last commit before 2026-11-28: #d77d00, /);
   });
 });

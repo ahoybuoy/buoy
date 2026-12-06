@@ -129,9 +129,9 @@ export function formatShowSummary(input: ShowSummaryInput): string[] {
   if (fresh && fresh.colors.length > 0) {
     lines.push("");
     lines.push(
-      // Compared with one snapshot, the code as it stood on that day: a colour
-      // removed before then and brought back counts as new.
-      `New this week: ${plural(fresh.colors.length, "color")} the code did not use on ${fresh.since}: ${fresh.colors.slice(0, 8).join(", ")}` +
+      // Compared with one snapshot, the last commit before that date: a
+      // colour removed before then and brought back counts as new.
+      `New this week: ${plural(fresh.colors.length, "color")} not in the last commit before ${fresh.since}: ${fresh.colors.slice(0, 8).join(", ")}` +
         (fresh.colors.length > 8 ? ` and ${fresh.colors.length - 8} more` : ""),
     );
   }
@@ -148,8 +148,9 @@ export function formatShowSummary(input: ShowSummaryInput): string[] {
 
 /**
  * Hardcoded colors in the code now that the code did not use `days` ago:
- * compared with the last commit before then, not with every older commit.
- * Null when there is no git history that old (a new repo is all new).
+ * compared with the last commit before the start of that day (UTC), the
+ * date `since` names, not with every older commit. Null when there is no
+ * git history that old (a new repo is all new).
  */
 export function newColorsThisWeek(
   projectRoot: string,
@@ -157,7 +158,8 @@ export function newColorsThisWeek(
   days = 7,
   now: Date = new Date(),
 ): { since: string; colors: string[] } | null {
-  const since = new Date(now.getTime() - days * 86_400_000);
+  // The start of the day, so "before <date>" means what it says.
+  const since = new Date(new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 10));
   let ref = "";
   try {
     ref = execFileSync("git", ["rev-list", "-1", `--before=${since.toISOString()}`, "HEAD"], {
