@@ -48,6 +48,11 @@ export interface HealthMetrics {
   componentCount: number;
   /** Total design tokens defined */
   tokenCount: number;
+  /**
+   * Tokens that hold a value a literal could use (valueTokenCount): the count
+   * the "you already define N tokens" advice names. Defaults to tokenCount.
+   */
+  valueTokenCount?: number;
   /** Hardcoded values, one per occurrence (not per drift signal; see countHardcodedValues) */
   hardcodedValueCount: number;
   /** Number of unused-token drift signals */
@@ -455,9 +460,10 @@ export function calculateHealthScorePillar(
         suggestion += '. Add values to your Tailwind theme config instead of using arbitrary values';
       } else if (hasMui) {
         suggestion += '. Use the `sx` prop or `theme.palette` instead of inline colors';
-      } else if (metrics.tokenCount > 0) {
+      } else if ((metrics.valueTokenCount ?? metrics.tokenCount) > 0) {
         // The repo already has tokens; telling it to create a token file is false.
-        suggestion += `. You already define ${metrics.tokenCount} token${metrics.tokenCount === 1 ? '' : 's'}: use them where the value matches and add tokens for the rest`;
+        const defined = metrics.valueTokenCount ?? metrics.tokenCount;
+        suggestion += `. You already define ${defined} token${defined === 1 ? '' : 's'}: use them where the value matches and add tokens for the rest`;
       } else {
         suggestion += '. Create a design token file (e.g., tokens.css with CSS custom properties)';
       }

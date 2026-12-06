@@ -196,6 +196,16 @@ export function fixedValueTokens<T extends DesignToken>(tokens: T[]): T[] {
   return tokens.filter((token) => (values.get(token.name)?.size ?? 0) <= 1);
 }
 
+/**
+ * Tokens a hardcoded literal could be replaced with. A TypeScript union the
+ * scanner reads by its name (`type Status = 'open' | 'closed'`) gives
+ * members that are names, not design values: category 'other', no value a
+ * literal could match.
+ */
+export function valueTokenCount(tokens: ReadonlyArray<Pick<DesignToken, "category" | "source">>): number {
+  return tokens.filter((token) => !(token.source?.type === "typescript" && token.category === "other")).length;
+}
+
 // Helper to normalize token name for matching
 export function normalizeTokenName(name: string): string {
   return name

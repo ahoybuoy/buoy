@@ -10,6 +10,7 @@ import {
   type AuditValue,
   type HealthMetrics,
 } from './audit.js';
+import { valueTokenCount } from '../models/token.js';
 import { DriftTypeSchema } from '../models/drift.js';
 
 // Helper to create extracted values
@@ -705,6 +706,26 @@ describe('calculateHealthScorePillar', () => {
       expect(s).toMatch(/^368 hardcoded values .* high density/);
       expect(s).not.toContain('Create a design token file');
       expect(s).toContain('You already define 188 tokens');
+    });
+
+    it('severe tier: union members that are names are not tokens to use', () => {
+      // types.ts: `type Status = 'open' | 'closed'` is read as two tokens
+      // (category other); neither holds a value a literal could use.
+      const tokens = [
+        { category: 'other', source: { type: 'typescript', path: 'src/types.ts', typeName: 'Status' } },
+        { category: 'other', source: { type: 'typescript', path: 'src/types.ts', typeName: 'Status' } },
+      ] as const;
+      expect(valueTokenCount(tokens as never)).toBe(0);
+      const result = calculateHealthScorePillar(makeMetrics({
+        componentCount: 20, tokenCount: 2, valueTokenCount: valueTokenCount(tokens as never), hardcodedValueCount: 60,
+      }));
+      expect(result.suggestions[0]).toContain('Create a design token file');
+      expect(result.suggestions[0]).not.toContain('You already define');
+      // A colour union and a CSS token still count.
+      expect(valueTokenCount([
+        { category: 'color', source: { type: 'typescript', path: 'src/types.ts', typeName: 'BrandColor' } },
+        { category: 'other', source: { type: 'css', path: 'tokens.css' } },
+      ] as never)).toBe(2);
     });
 
     it('moderate tier: Tailwind + shadcn advice uses cn() utility', () => {
