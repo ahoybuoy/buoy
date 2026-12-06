@@ -167,18 +167,30 @@ interface LoadingGlob {
  * Globs that load stylesheets: Vite's `import.meta.glob('./styles/*.css')`
  * (from the importing file, or the root for `/src/...`) and BundlerMinifier
  * `inputFiles` globs (from bundleconfig.json's folder). A `!` pattern
- * excludes from the call or list it is written in.
+ * excludes from the call or list it is written in. `named` is the content
+ * with those exclusions blanked: they name a file only to leave it out. A
+ * `!` anywhere else (`href="!tokens.css"`) is part of a file name.
  */
-function loadingGlobs(content: string, from: string): LoadingGlob[] {
+function loadingGlobs(content: string, from: string): { globs: LoadingGlob[]; named: string } {
   const groups: string[][] = [];
+  let named = content;
+  // Blank the exclusions in a group written at `start`, keeping every offset.
+  const blankExclusions = (group: string, start: number) => {
+    for (const q of group.matchAll(EXCLUSION)) {
+      const at = start + q.index! + 1;
+      named = named.slice(0, at) + " ".repeat(q[0].length - 2) + named.slice(at + q[0].length - 2);
+    }
+  };
   for (const call of content.matchAll(/import\.meta\.glob(?:Eager)?\s*(?:<[^>]*>)?\(\s*(\[[^\]]*\]|['"`][^'"`]+['"`])/g)) {
     groups.push([...call[1]!.matchAll(/['"`]([^'"`]+)['"`]/g)].map((q) => q[1]!));
+    blankExclusions(call[1]!, call.index! + call[0].length - call[1]!.length);
   }
   if (basename(from).toLowerCase() === "bundleconfig.json") {
     for (const list of content.matchAll(/"inputFiles"\s*:\s*\[([^\]]*)\]/g)) {
       // Literal entries are found as references; only globs need matching.
       const entries = [...list[1]!.matchAll(/"([^"]*)"/g)].map((q) => q[1]!);
       if (entries.some((e) => !e.startsWith("!") && /[*?{]/.test(e))) groups.push(entries);
+      blankExclusions(list[1]!, list.index! + list[0].indexOf("[") + 1);
     }
   }
   const dir = posix.dirname(from);
@@ -186,10 +198,11 @@ function loadingGlobs(content: string, from: string): LoadingGlob[] {
     const p = slashes(g);
     return p.startsWith("/") ? p.slice(1) : posix.normalize(posix.join(dir, p));
   };
-  return groups.map((patterns) => ({
+  const globs = groups.map((patterns) => ({
     include: patterns.filter((g) => !g.startsWith("!")).map(resolveGlob),
     exclude: patterns.filter((g) => g.startsWith("!")).map((g) => resolveGlob(g.slice(1))),
   }));
+  return { globs, named };
 }
 
 function globLoads(globs: LoadingGlob[], path: string): boolean {
@@ -199,8 +212,84 @@ function globLoads(globs: LoadingGlob[], path: string): boolean {
 
 /** Fenced code: up to three spaces in, three or more ``` or ~~~, closed by a fence as long, or the end. */
 const FENCE = /^ {0,3}((`|~)\2{2,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1\2*[ \t]*$|(?![\s\S]))/gm;
-/** Inline code: a run of backticks to the next run as long, within a paragraph (``a `b` c``). */
-const INLINE_CODE = /(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g;
+/** A blank line, LF or CRLF: where a paragraph ends. */
+const PARAGRAPH_BREAK = /(\r?\n[ \t]*\r?\n)/;
+
+/**
+ * MDX without its inline code. ESM blocks (paragraphs that open with import
+ * or export) and {expressions} are JavaScript, so their template literals
+ * are code that runs and stay. In prose, a code span runs from a run of
+ * backticks to the next run as long, within its paragraph (``a `b` c``).
+ */
+function withoutInlineCode(text: string): string {
+  return text
+    .split(PARAGRAPH_BREAK)
+    .map((part, i) => (i % 2 === 1 || /^\s*(import|export)\b/.test(part) ? part : proseWithoutCode(part)))
+    .join("");
+}
+
+function proseWithoutCode(p: string): string {
+  let out = "";
+  let i = 0;
+  while (i < p.length) {
+    if (p[i] === "{") {
+      const end = expressionEnd(p, i);
+      if (end > i) {
+        out += p.slice(i, end);
+        i = end;
+        continue;
+      }
+    } else if (p[i] === "`") {
+      const run = backtickRun(p, i);
+      const close = closingRun(p, i + run, run);
+      if (close >= 0) {
+        i = close + run;
+        continue;
+      }
+      out += p.slice(i, i + run);
+      i += run;
+      continue;
+    }
+    out += p[i];
+    i++;
+  }
+  return out;
+}
+
+function backtickRun(p: string, at: number): number {
+  let n = 0;
+  while (p[at + n] === "`") n++;
+  return n;
+}
+
+/** Where the next run of exactly `n` backticks starts, or -1. */
+function closingRun(p: string, from: number, n: number): number {
+  for (let j = from; j < p.length; j++) {
+    if (p[j] !== "`") continue;
+    const run = backtickRun(p, j);
+    if (run === n) return j;
+    j += run - 1;
+  }
+  return -1;
+}
+
+/** The end of a `{…}` expression, its strings and template literals skipped; `start` when it never closes. */
+function expressionEnd(p: string, start: number): number {
+  let depth = 0;
+  for (let j = start; j < p.length; j++) {
+    const ch = p[j];
+    if (ch === "'" || ch === '"' || ch === "`") {
+      let k = j + 1;
+      while (k < p.length && p[k] !== ch) k += p[k] === "\\" ? 2 : 1;
+      j = k;
+    } else if (ch === "{") {
+      depth++;
+    } else if (ch === "}" && --depth === 0) {
+      return j + 1;
+    }
+  }
+  return start;
+}
 
 /**
  * The parts of a file that can load a stylesheet. An MDX page imports with
@@ -210,7 +299,7 @@ function loadingText(file: string, content: string): { refs: string; uses: strin
   if (!/\.mdx$/i.test(file)) return { refs: content, uses: content };
   const code = content.replace(FENCE, "");
   const refs = code.split("\n").filter((line) => /^\s*(import|export)\b/.test(line)).join("\n");
-  const uses = code.replace(INLINE_CODE, "");
+  const uses = withoutInlineCode(code);
   return { refs, uses };
 }
 
@@ -259,9 +348,7 @@ export async function assessTokenReach(projectRoot: string, tokens: DesignToken[
       continue;
     }
     const { refs, uses } = loadingText(file, content);
-    const globs = loadingGlobs(refs, file);
-    // A glob's `!` exclusion names a file only to leave it out.
-    const named = refs.replace(EXCLUSION, "$1$1");
+    const { globs, named } = loadingGlobs(refs, file);
     for (const { path, re } of patterns) {
       if (path === file || referenced.has(path)) continue;
       if (references(named, file, path, re) || globLoads(globs, path)) referenced.add(path);

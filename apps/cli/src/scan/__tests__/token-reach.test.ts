@@ -205,6 +205,29 @@ describe("token reach: what counts as loading a stylesheet (CodeRabbit on #51)",
     }, ["notes.css", "sample.css"])).toEqual(["notes.css", "sample.css"]);
   });
 
+  // CodeRabbit on #52's fixes (33eaf98).
+  it("ends inline code at a blank line written with CRLF", async () => {
+    expect(await unloadedIn({
+      "gap.css": ":root { --gap-crlf: 3px; }",
+      "docs/guide.mdx": "# Guide\r\n\r\nA stray ` here.\r\n\r\nSet the gap with var(--gap-crlf).\r\n\r\nAnother stray ` there.\r\n",
+    }, ["gap.css"])).toEqual([]);
+  });
+
+  it("keeps MDX ESM and JSX expressions, template literals included", async () => {
+    expect(await unloadedIn({
+      "gap.css": ":root { --gap-esm: 3px; }",
+      "pad.css": ":root { --pad-jsx: 4px; }",
+      "docs/card.mdx": "export const css = `\n.card { padding: var(--gap-esm); }\n`;\n\n<style>{css}</style>\n\n<div style={{ padding: `var(--pad-jsx)` }} />\n",
+    }, ["gap.css", "pad.css"])).toEqual([]);
+  });
+
+  it("reads a link to a file whose name starts with !", async () => {
+    expect(await unloadedIn({
+      "styles/!tokens.css": ":root { --bang-name: 5px; }",
+      "styles/index.html": "<link rel=\"stylesheet\" href=\"!tokens.css\">",
+    }, ["styles/!tokens.css"])).toEqual([]);
+  });
+
   it("skips MDX inline code written with double backticks", async () => {
     expect(await unloadedIn({
       "notes.css": ":root { --notes-tick: 3px; }",
