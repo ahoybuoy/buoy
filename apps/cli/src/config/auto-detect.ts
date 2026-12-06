@@ -420,6 +420,7 @@ export async function buildAutoConfig(projectRoot: string = process.cwd()): Prom
       enabled: true,
       files: tokenFiles,
       canonical: [],
+      discovered: true,
     };
   }
 

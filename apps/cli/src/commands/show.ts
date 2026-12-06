@@ -27,6 +27,7 @@ import {
   formatAgent,
 } from "../output/formatters.js";
 import { ScanOrchestrator } from "../scan/orchestrator.js";
+import { describeUnloadedTokenFile } from "../scan/token-reach.js";
 import { DriftAnalysisService } from "../services/drift-analysis.js";
 import { classifyCheckInput, runSingleSourceOrRemoteCheck } from "../services/remote-check.js";
 import { saveHistory, getLastScore } from "../services/scan-history.js";
@@ -312,7 +313,12 @@ export function createShowCommand(): Command {
         );
 
         spin.stop();
-        console.log(JSON.stringify({ tokens: scanResult.tokens }, null, 2));
+        console.log(JSON.stringify({
+          tokens: scanResult.tokens,
+          ...(scanResult.unloadedTokenFiles?.length
+            ? { unusedTokenFiles: scanResult.unloadedTokenFiles.map((f) => ({ ...f, note: describeUnloadedTokenFile(f) })) }
+            : {}),
+        }, null, 2));
       } catch (err) {
         spin.stop();
         error(err instanceof Error ? err.message : String(err));
@@ -1860,6 +1866,9 @@ export function createShowCommand(): Command {
         const output = {
           components: scanResult.components,
           tokens: scanResult.tokens,
+          ...(scanResult.unloadedTokenFiles?.length
+            ? { unusedTokenFiles: scanResult.unloadedTokenFiles.map((f) => ({ ...f, note: describeUnloadedTokenFile(f) })) }
+            : {}),
           drift: {
             groups: aggregated.groups.map(g => ({
               id: g.id,

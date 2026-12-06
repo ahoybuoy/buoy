@@ -178,6 +178,24 @@ export function createTokenId(source: TokenSource, name: string): string {
   }
 }
 
+/**
+ * Tokens that are a safe one-for-one replacement for a fixed literal. A token
+ * whose value changes (a `.dark-mode` block, a media query, another file
+ * giving the same name a different value) is not: `#fff` stays white in dark
+ * mode, `var(--color-surface)` turns #1e1e1f. The cloud scanner marks these
+ * 'varies' for the same reason.
+ */
+export function fixedValueTokens<T extends DesignToken>(tokens: T[]): T[] {
+  const values = new Map<string, Set<string>>();
+  for (const token of tokens) {
+    const set = values.get(token.name) ?? new Set<string>();
+    set.add(JSON.stringify(token.value));
+    for (const alt of token.metadata?.alternateValues ?? []) set.add(JSON.stringify(alt));
+    values.set(token.name, set);
+  }
+  return tokens.filter((token) => (values.get(token.name)?.size ?? 0) <= 1);
+}
+
 // Helper to normalize token name for matching
 export function normalizeTokenName(name: string): string {
   return name

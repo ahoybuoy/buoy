@@ -6,6 +6,8 @@ import { parseDesignMd, designMdToTokens } from "@buoy-design/core";
 import type { ScanCache } from "@buoy-design/scanners";
 import type { BuoyConfig, SourcesConfig } from "../config/schema.js";
 import { withCssVariableAliases } from "./token-aliases.js";
+import { assessTokenReach, tokenSourcePath, type UnloadedTokenFile } from "./token-reach.js";
+import { minimatch } from "minimatch";
 
 /**
  * Result of a scan operation
@@ -15,6 +17,12 @@ export interface ScanResult {
   tokens: DesignToken[];
   errors: ScanError[];
   cacheStats?: { hits: number; misses: number };
+  /**
+   * Stylesheet token files nothing loads. Their tokens are left out of
+   * `tokens` (no fix or agent scale may point at them) unless the Buoy config
+   * names the file, in which case they are kept and ranked last.
+   */
+  unloadedTokenFiles?: UnloadedTokenFile[];
 }
 
 export interface ScanError {
@@ -375,7 +383,40 @@ export class ScanOrchestrator {
     // tokens.css_variables: give JSON token paths their CSS variable twins so
     // fixes and MCP answers name something a stylesheet can resolve.
     result.tokens = withCssVariableAliases(result.tokens, this.config.sources?.tokens?.cssVariables ?? this.config.sources?.tokens?.css_variables ?? this.config.tokens?.css_variables ?? this.config.tokens?.cssVariables);
+
+    if (sourcesToScan.includes("tokens")) {
+      const reach = await this.applyTokenReach(result.tokens);
+      result.tokens = reach.tokens;
+      if (reach.unloaded.length > 0) result.unloadedTokenFiles = reach.unloaded;
+    }
     return result;
+  }
+
+  /**
+   * Drop tokens from stylesheets nothing loads, so no fix or agent scale
+   * points at a variable no page defines. A file the Buoy config names keeps
+   * its tokens, after every loaded token, so an exact match from a loaded file
+   * wins.
+   */
+  private async applyTokenReach(tokens: DesignToken[]): Promise<{ tokens: DesignToken[]; unloaded: UnloadedTokenFile[] }> {
+    const { unloaded } = await assessTokenReach(this.projectRoot, tokens);
+    if (unloaded.length === 0) return { tokens, unloaded };
+    const cfg = this.config.sources.tokens;
+    const namedPatterns = cfg && !cfg.discovered ? cfg.files ?? [] : [];
+    const marked = unloaded.map((file) => ({
+      ...file,
+      named: namedPatterns.some((pattern) => pattern === file.path || minimatch(file.path, pattern)),
+    }));
+    const byPath = new Map(marked.map((file) => [file.path, file]));
+    const loaded: DesignToken[] = [];
+    const namedUnloaded: DesignToken[] = [];
+    for (const token of tokens) {
+      const path = tokenSourcePath(token);
+      const file = path ? byPath.get(path) : undefined;
+      if (!file) loaded.push(token);
+      else if (file.named) namedUnloaded.push(token);
+    }
+    return { tokens: [...loaded, ...namedUnloaded], unloaded: marked };
   }
 
   /**
@@ -434,7 +475,7 @@ export class ScanOrchestrator {
    */
   async scanTokens(
     options: Omit<ScanOrchestratorOptions, "sources"> = {},
-  ): Promise<{ tokens: DesignToken[]; errors: ScanError[] }> {
+  ): Promise<{ tokens: DesignToken[]; errors: ScanError[]; unloadedTokenFiles?: UnloadedTokenFile[] }> {
     const result = await this.scan({
       ...options,
       sources: ["tokens"],
@@ -443,6 +484,7 @@ export class ScanOrchestrator {
     return {
       tokens: result.tokens,
       errors: result.errors,
+      ...(result.unloadedTokenFiles ? { unloadedTokenFiles: result.unloadedTokenFiles } : {}),
     };
   }
 
