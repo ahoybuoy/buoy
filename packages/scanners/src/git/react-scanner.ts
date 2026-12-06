@@ -576,6 +576,9 @@ export class ReactComponentScanner extends SignalAwareScanner<
           line,
         };
 
+        // Menu.Item renders Item's own code: its hardcoded values are Item's
+        // and are counted there, not again under the alias.
+        const { hardcodedValues: _countedOnOriginal, ...originalMetadata } = originalComponent?.metadata || {};
         components.push({
           id: createComponentId(source, compoundName),
           name: compoundName,
@@ -586,7 +589,7 @@ export class ReactComponentScanner extends SignalAwareScanner<
           dependencies: originalComponent?.dependencies || [],
           metadata: {
             tags: ["compound-component"],
-            ...(originalComponent?.metadata || {}),
+            ...originalMetadata,
           },
           scannedAt: new Date(),
         });

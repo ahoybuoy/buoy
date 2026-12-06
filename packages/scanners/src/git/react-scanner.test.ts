@@ -38,6 +38,7 @@ import {
   CHAKRA_WITH_ROOT_PROVIDER,
 } from '../__tests__/fixtures/react-components.js';
 import { ReactComponentScanner } from './react-scanner.js';
+import { SemanticDiffEngine, countHardcodedValues } from '@buoy-design/core';
 
 describe('ReactComponentScanner', () => {
   beforeEach(() => {
@@ -231,6 +232,39 @@ describe('ReactComponentScanner', () => {
       const values = (result.items[0]!.metadata.hardcodedValues || []).filter((v) => v.value === '#123456');
       expect(values).toHaveLength(1);
       expect([values[0]!.location, ...(values[0]!.alsoAt ?? [])]).toEqual(['line 3', 'line 4']);
+    });
+  });
+
+  describe('compound aliases', () => {
+    it('counts the writes of Menu.Item = Item once, on Item', async () => {
+      // CodeRabbit on #49: Menu.Item copied Item's hardcoded values, so two
+      // writes counted four times.
+      vol.fromJSON({
+        '/project/src/Menu.tsx': `export function Menu({ children }: { children: React.ReactNode }) {
+  return <div>{children}</div>;
+}
+
+function Item() {
+  return (
+    <div>
+      <span style={{ color: '#123456' }}>Open</span>
+      <span style={{ color: '#123456' }}>Closed</span>
+    </div>
+  );
+}
+
+Menu.Item = Item;
+`,
+      });
+      const result = await new ReactComponentScanner({ projectRoot: '/project', include: ['src/**/*.tsx'] }).scan();
+      const alias = result.items.find((c) => c.name === 'Menu.Item');
+      expect(alias).toBeDefined();
+      expect(alias!.metadata.hardcodedValues).toBeUndefined();
+      const item = result.items.find((c) => c.name === 'Item')!;
+      const values = (item.metadata.hardcodedValues || []).filter((v) => v.value === '#123456');
+      expect(values.flatMap((v) => [v.location, ...(v.alsoAt ?? [])])).toEqual(['line 8', 'line 9']);
+      const { drifts } = new SemanticDiffEngine().analyzeComponents(result.items, {});
+      expect(countHardcodedValues(drifts)).toBe(2);
     });
   });
 
