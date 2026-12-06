@@ -2,8 +2,10 @@
 import { describe, it, expect } from 'vitest';
 import {
   createTokenId,
+  fixedValueTokens,
   normalizeTokenName,
   tokensMatch,
+  type DesignToken,
   type TokenSource,
   type ColorValue,
   type SpacingValue,
@@ -204,5 +206,27 @@ describe('token model helpers', () => {
         expect(tokensMatch(color, spacing)).toBe(false);
       });
     });
+  });
+});
+
+describe('fixedValueTokens (CodeRabbit on #51)', () => {
+  const colour = (name: string, hex: string, alternates: string[] = []): DesignToken => ({
+    id: `css:tokens.css:${name}:${hex}`, name, category: 'color',
+    value: { type: 'color', hex },
+    source: { type: 'css', path: 'tokens.css' },
+    aliases: [], usedBy: [],
+    metadata: alternates.length ? { alternateValues: alternates.map((h) => ({ type: 'color', hex: h })) } : {},
+    scannedAt: new Date(),
+  });
+
+  it('treats one colour spelled two ways as one fixed value', () => {
+    // --color-text: #ffffff, then --color-text: #fff: the same white, not a theme.
+    expect(fixedValueTokens([colour('--color-text', '#ffffff', ['#fff'])])).toHaveLength(1);
+    expect(fixedValueTokens([colour('--color-text', '#FFF'), colour('--color-text', '#ffffffff')])).toHaveLength(2);
+  });
+
+  it('still drops a token whose colour or alpha really changes', () => {
+    expect(fixedValueTokens([colour('--color-text', '#ffffff', ['#000'])])).toEqual([]);
+    expect(fixedValueTokens([colour('--color-text', '#ffffff', ['#ffffff80'])])).toEqual([]);
   });
 });
