@@ -157,3 +157,21 @@ describe("token reach: what counts as loading a stylesheet (CodeRabbit on #51)",
     }, ["src/styles/tokens.css", "src/other/stray.css"])).toEqual(["src/other/stray.css"]);
   });
 });
+
+describe("a loaded token never takes on an unloaded file's theme (CodeRabbit on #51)", () => {
+  it("keeps the loaded file's fixed value as the fix, whichever file was scanned first", async () => {
+    // design-tokens.css sorts first and gives --surface a dark-mode value. The
+    // scanner folded tokens.css's plain white into that record, so the loaded
+    // token looked like it varied and `background: #fff` lost its token.
+    const root = project({
+      "src/Web/design-tokens.css": ":root { --surface: #fff; }\n.dark-mode { --surface: #1e1e1f; }\n",
+      "src/Web/wwwroot/css/tokens.css": ":root { --surface: #fff; }\n",
+      "src/Web/Views/Shared/_Layout.cshtml": "<link rel=\"stylesheet\" href=\"~/css/tokens.css\" />\n",
+    });
+    const config = configNaming(["src/Web/design-tokens.css", "src/Web/wwwroot/css/tokens.css"]);
+    const { tokens, unloadedTokenFiles } = await new ScanOrchestrator(config, root).scanTokens();
+    expect(unloadedTokenFiles?.map((f) => f.path)).toEqual(["src/Web/design-tokens.css"]);
+    const issues = issuesFromSignals(extractFileSignals(".card { background: #fff; }\n", "src/Web/wwwroot/css/card.css"), tokens);
+    expect(issues.find((i) => i.current === "#fff")?.suggested).toBe("var(--surface)");
+  });
+});
