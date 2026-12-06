@@ -142,6 +142,18 @@ describe("union members that name a choice are not design tokens", () => {
     expect(metrics.tokenCount).toBe(3);
   });
 
+  it("does not report a name-only member as missing from the canonical tokens", async () => {
+    // CodeRabbit on #49: with a canonical source, 'open', 'closed', 'primary'
+    // and 'danger' each became an orphaned-token signal and cut token health.
+    const root = project(files);
+    const cfg = await config(root);
+    cfg.sources.tokens = { ...cfg.sources.tokens!, canonical: ["src/styles/**"] };
+    const metrics = await gatherHealthMetrics(cfg, { text: "" }, false, root);
+    // GapSize's '4px' and '8px' (values the canonical file does not hold),
+    // and the canonical --color-brand no code token implements. Was 7.
+    expect(metrics.orphanedTokenCount).toBe(3);
+  });
+
   it("keeps the names in the scan, marked, and leaves them out of the summary", async () => {
     const root = project(files);
     const { tokens } = await new ScanOrchestrator(await config(root), root).scan({ sources: ["tokens"] });

@@ -854,7 +854,9 @@ export class DriftAnalysisService {
       await import("./source-classifier.js");
     const canonicalPatterns = this.config.sources.tokens?.canonical ?? [];
     const classifiedComponents = classifyComponents(components);
-    const classifiedTokens = classifyTokens(scannedTokens, canonicalPatterns);
+    // Name-only union members hold no value to compare: as orphans they
+    // would cut token health for tokens no count includes.
+    const classifiedTokens = classifyTokens(designValueTokens(scannedTokens), canonicalPatterns);
 
     if (
       classifiedComponents.canonical.length > 0 &&
