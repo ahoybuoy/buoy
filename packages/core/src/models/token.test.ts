@@ -225,4 +225,15 @@ describe('isDesignValueLiteral', () => {
       'dark', 'light', 'Inter', 'error-text', '', ' ', 'submit', '1x', 'translate(1px)',
     ]) expect(isDesignValueLiteral(literal), literal).toBe(false);
   });
+
+  it('reads a colour keyword inside a shorthand as part of the value', () => {
+    // CodeRabbit on #49: '1px solid red' became a name-only member.
+    for (const literal of ['1px solid red', '2px dashed RebeccaPurple', '0 1px 2px black', '0 0 0 1px transparent', '1px solid currentColor']) {
+      expect(isDesignValueLiteral(literal), literal).toBe(true);
+    }
+    // Words alone, or with only shorthand words, are still names.
+    for (const literal of ['red', 'solid red', 'red blue', 'primary 1px']) {
+      expect(isDesignValueLiteral(literal), literal).toBe(false);
+    }
+  });
 });

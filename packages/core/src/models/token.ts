@@ -210,6 +210,24 @@ const VALUE_FUNCTION = /^(rgba?|hsla?|hwb|(ok)?lab|(ok)?lch|color|color-mix|ligh
 const GENERIC_FONT_FAMILY = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-(serif|sans-serif|monospace|rounded)|emoji|math|fangsong)$/i;
 // Words that sit between values in a shadow or border shorthand.
 const SHORTHAND_WORD = /^(inset|solid|dashed|dotted|double|groove|ridge|none)$/i;
+// CSS colour keywords. Inside a shorthand with a length (`1px solid red`)
+// they are the colour; alone they stay names for a choice.
+const COLOR_KEYWORDS = new Set(
+  ("transparent currentcolor aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue " +
+    "blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue " +
+    "darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid " +
+    "darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink " +
+    "deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold " +
+    "goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush " +
+    "lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey " +
+    "lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime " +
+    "limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen " +
+    "mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin " +
+    "navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise " +
+    "palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue " +
+    "saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow " +
+    "springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen").split(" "),
+);
 
 /** Split on `separator` outside parentheses: `rgba(0, 0, 0, .1)` stays whole. */
 function splitOutsideParens(value: string, separator: RegExp): string[] {
@@ -241,7 +259,8 @@ function isValueAtom(part: string): boolean {
  * (`0 1px 2px rgba(0,0,0,.1)`, `1px solid #ccc`), a gradient, an easing
  * function, or a font stack ending in a generic family (`Inter, sans-serif`).
  * A bare word is a name for a choice (`open`, `primary`, `sm`), even one CSS
- * also knows as a colour (`red`): unions use words as names.
+ * also knows as a colour (`red`): unions use words as names. In a shorthand
+ * with a length, a colour keyword is the colour (`1px solid red`).
  */
 export function isDesignValueLiteral(literal: string): boolean {
   const value = literal.trim();
@@ -252,7 +271,8 @@ export function isDesignValueLiteral(literal: string): boolean {
   // with shorthand words between them.
   return items.length > 0 && items.every((item) => {
     const parts = splitOutsideParens(item, /\s/);
-    return parts.some(isValueAtom) && parts.every((part) => isValueAtom(part) || SHORTHAND_WORD.test(part));
+    return parts.some(isValueAtom) &&
+      parts.every((part) => isValueAtom(part) || SHORTHAND_WORD.test(part) || COLOR_KEYWORDS.has(part.toLowerCase()));
   });
 }
 
