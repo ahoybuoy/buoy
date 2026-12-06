@@ -237,6 +237,40 @@ describe("value rows (CodeRabbit on #51)", () => {
     expect(counts).toMatchObject({ warning: 1, info: 1 });
   });
 
+  it("keeps one row per component when two components write the same value on one line", () => {
+    // CodeRabbit on #52: rows merged by file, line, property and value, so
+    // two components on one line (`const A = …; const B = …`) listed one.
+    const a = component([{ type: "color", value: "#ff0000", property: "color", location: "line 2" }]);
+    const b = {
+      ...component([{ type: "color", value: "#ff0000", property: "color", location: "line 2" }]),
+      id: "react:src/Card.tsx:CardTitle", name: "CardTitle",
+    } as Component;
+    const { drifts } = new SemanticDiffEngine().analyzeComponents([a, b], {});
+    expect(drifts.filter((d) => d.type === "hardcoded-value")).toHaveLength(2);
+    expect(valueFindings(drifts).map((f) => [f.file, f.line, f.value])).toEqual([
+      ["src/Card.tsx", 2, "#ff0000"],
+      ["src/Card.tsx", 2, "#ff0000"],
+    ]);
+    expect(countBySeverity(drifts).total).toBe(2);
+  });
+
+  it("counts each write the utility check reports, one finding per write", () => {
+    // CodeRabbit on #52: the utility check makes one finding per write, so
+    // two identical writes on one line were merged as one value seen twice.
+    const card = component([
+      { type: "color", value: "#ff0000", property: "color", location: "line 4" },
+      { type: "color", value: "#ff0000", property: "color", location: "line 4" },
+    ]);
+    const utilities = detectTokenUtilities([card], [{ file: "src/theme.ts", content: "export { getColor };\n" }]);
+    const utilityDrifts = checkTokenUtilityUsage([card], utilities);
+    expect(utilityDrifts).toHaveLength(2);
+    expect(valueFindings(utilityDrifts)).toHaveLength(2);
+    // With the component check naming the same two writes: still two.
+    const { drifts } = new SemanticDiffEngine().analyzeComponents([card], {});
+    expect(valueFindings([...utilityDrifts, ...drifts])).toHaveLength(2);
+    expect(valueFindings([...drifts, ...utilityDrifts])).toHaveLength(2);
+  });
+
   it("still counts and lists a hardcoded-value finding that names no value", () => {
     const drift = {
       id: "d", type: "hardcoded-value", severity: "info", message: "Card hardcodes a value",

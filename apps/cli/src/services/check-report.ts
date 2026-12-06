@@ -99,41 +99,40 @@ const RANK: Record<Severity, number> = { critical: 2, warning: 1, info: 0 };
 
 /**
  * Every hardcoded value the drifts name, one per occurrence, in file and
- * line order. Two checks can name the same value on the same line (a
- * component's colours, and the token-utility check): it is listed once,
- * at the higher severity, with the token either names.
+ * line order. Two checks can name the same writes of one component (its
+ * colours, and the token-utility check): they are listed once, as many as
+ * the check that saw the most, at the higher severity, with the token
+ * either names. A check is known by its finding's id: the utility check
+ * makes one finding per write, all with one id, so identical writes on one
+ * line add up within it. Two components on one line are two sets of writes.
  */
 export function valueFindings(drifts: DriftSignal[]): ValueFinding[] {
-  const merged = new Map<string, ValueFinding[]>();
+  // value on a line, per component -> finding id -> the rows it names there
+  const seen = new Map<string, Map<string, ValueFinding[]>>();
   const unlocated: ValueFinding[] = [];
   for (const drift of drifts) {
     if (drift.type !== "hardcoded-value") continue;
-    const mine = new Map<string, ValueFinding[]>();
     for (const row of driftValues(drift)) {
       if (row.line === undefined) {
         unlocated.push(row);
         continue;
       }
-      const key = JSON.stringify([row.file, row.line, row.label, row.value]);
-      mine.set(key, [...(mine.get(key) ?? []), row]);
-    }
-    for (const [key, rows] of mine) {
-      const listed = merged.get(key);
-      if (!listed) {
-        merged.set(key, rows);
-        continue;
-      }
-      // The same occurrences seen again: as many as either check saw.
-      listed.push(...rows.slice(listed.length));
-      const severity = [...listed, ...rows].reduce((a, r) => (RANK[r.severity] > RANK[a] ? r.severity : a), listed[0]!.severity);
-      const token = [...listed, ...rows].find((r) => r.token)?.token;
-      for (const r of listed) {
-        r.severity = severity;
-        if (token && !r.token) r.token = token;
-      }
+      const key = JSON.stringify([drift.source.entityId, row.file, row.line, row.label, row.value]);
+      const checks = seen.get(key) ?? new Map<string, ValueFinding[]>();
+      checks.set(drift.id, [...(checks.get(drift.id) ?? []), row]);
+      seen.set(key, checks);
     }
   }
-  return [...[...merged.values()].flat(), ...unlocated].sort((a, b) => a.file.localeCompare(b.file) || (a.line ?? 0) - (b.line ?? 0));
+  const rows: ValueFinding[] = [];
+  for (const checks of seen.values()) {
+    const found = [...checks.values()];
+    const all = found.flat();
+    const most = found.reduce((a, b) => (b.length > a.length ? b : a));
+    const severity = all.reduce((s, r) => (RANK[r.severity] > RANK[s] ? r.severity : s), all[0]!.severity);
+    const token = all.find((r) => r.token)?.token;
+    rows.push(...most.map((r) => ({ ...r, severity, ...(token && !r.token ? { token } : {}) })));
+  }
+  return [...rows, ...unlocated].sort((a, b) => a.file.localeCompare(b.file) || (a.line ?? 0) - (b.line ?? 0));
 }
 
 /**
