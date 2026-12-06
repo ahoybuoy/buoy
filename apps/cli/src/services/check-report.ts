@@ -110,17 +110,17 @@ export function countBySeverity(drifts: DriftSignal[]): Record<Severity, number>
 const DOCS = ["md", "mdx", "markdown", "txt", "rst", "adoc"].map((ext) => `:(exclude,glob)**/*.${ext}`);
 
 /**
- * The colours the committed code (HEAD) already uses, each with the files
- * that use it. Vendored libraries, minified bundles and docs do not count.
- * Null outside a git repository or before the first commit.
+ * The colours the committed code (HEAD, or another commit) already uses,
+ * each with the files that use it. Vendored libraries, minified bundles and
+ * docs do not count. Null outside a git repository or before the first commit.
  */
-export function committedColorFiles(projectRoot: string): Map<string, Set<string>> | null {
+export function committedColorFiles(projectRoot: string, ref = "HEAD"): Map<string, Set<string>> | null {
   let out = "";
   try {
     out = execFileSync(
       "git",
       // POSIX ERE has no \b; a longer run of hex digits is cut to 8 below.
-      ["grep", "-I", "-o", "-E", "#[0-9a-fA-F]{3,8}|(rgba?|hsla?)\\([^)]*\\)", "HEAD", "--", ".", ...DOCS],
+      ["grep", "-I", "-o", "-E", "#[0-9a-fA-F]{3,8}|(rgba?|hsla?)\\([^)]*\\)", ref, "--", ".", ...DOCS],
       { cwd: projectRoot, encoding: "utf-8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] },
     );
   } catch (err) {
@@ -129,7 +129,8 @@ export function committedColorFiles(projectRoot: string): Map<string, Set<string
   }
   const colors = new Map<string, Set<string>>();
   for (const row of out.split("\n")) {
-    const m = /^HEAD:(.*):(#[0-9a-fA-F]+|(?:rgba?|hsla?)\(.*)$/.exec(row);
+    if (!row.startsWith(`${ref}:`)) continue;
+    const m = /^(.*):(#[0-9a-fA-F]+|(?:rgba?|hsla?)\(.*)$/.exec(row.slice(ref.length + 1));
     if (!m) continue;
     const [, path, color] = m as unknown as [string, string, string];
     if (isVendoredPath(path)) continue;

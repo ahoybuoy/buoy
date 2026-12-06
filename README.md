@@ -49,7 +49,8 @@ attributed to a repository path and owner.
 ## Quick Start
 
 ```bash
-# See your design system immediately (zero config)
+# See your design system immediately (zero config): a one-screen summary
+# on a terminal, the full JSON when piped or with --json
 npx ahoybuoy show all
 
 # Add project configuration and local integrations when ready
@@ -149,7 +150,8 @@ To install only the `design-tokens` skill (Claude Code, Codex, Cursor, Windsurf,
 
 To review every pull request as well, install the free [GitHub App](https://github.com/marketplace/buoy-design); no Buoy account is needed.
 
-The `show` command outputs JSON for AI agents to consume:
+The `show` commands output JSON for AI agents to consume (`show all` prints a
+summary instead when its output is a terminal; `--json` always gives JSON):
 
 ```bash
 # Get everything an AI agent needs
