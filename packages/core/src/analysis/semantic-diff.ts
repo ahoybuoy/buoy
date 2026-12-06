@@ -112,6 +112,11 @@ export interface FrameworkInfo {
 /** A token suggestion counts as a fix only at an exact (normalised) value match. */
 const EXACT_MATCH = 0.999;
 
+/** One affectedFiles entry per place a value is written, repeats included. */
+function occurrences(h: { property: string; value: string; location: string; alsoAt?: string[] }): string[] {
+  return [h.location, ...(h.alsoAt ?? [])].map((location) => `${h.property}: ${h.value} (${location})`);
+}
+
 export class SemanticDiffEngine {
   // Caches for O(1) lookups
   private nameCache = new Map<string, string>();
@@ -656,7 +661,7 @@ export class SemanticDiffEngine {
         message: `Component "${component.name}" has ${colorCount} hardcoded color${colorCount > 1 ? "s" : ""}: ${colorValues.map((h) => h.value).join(", ")}`,
         details: {
           suggestions,
-          affectedFiles: colorValues.map((h) => `${h.property}: ${h.value} (${h.location})`),
+          affectedFiles: colorValues.flatMap(occurrences),
           tokenSuggestions: tokenReplacements.length > 0 ? tokenReplacements : undefined,
         },
         detectedAt: new Date(),
@@ -695,7 +700,7 @@ export class SemanticDiffEngine {
         message: `Component "${component.name}" has ${spacingCount} hardcoded size value${spacingCount > 1 ? "s" : ""}: ${spacingValues.map((h) => h.value).join(", ")}`,
         details: {
           suggestions,
-          affectedFiles: spacingValues.map((h) => `${h.property}: ${h.value} (${h.location})`),
+          affectedFiles: spacingValues.flatMap(occurrences),
           tokenSuggestions: tokenReplacements.length > 0 ? tokenReplacements : undefined,
         },
         detectedAt: new Date(),

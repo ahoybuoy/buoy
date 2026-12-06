@@ -64,6 +64,9 @@ function colorOccurrences(d: DriftSignal): string[] {
     // A shadow's rgba() is part of the shadow, not a colour choice of its own.
     return entries.flatMap((e) => {
       if (/^[a-z -]*shadow:/i.test(e)) return [];
+      // shadow-[0_4px_12px_#0001] is a shadow; shadow-[#123456] is a colour.
+      const tailwindShadow = /(?:^|:)(?:drop-)?shadow-\[([^\]]+)\]/.exec(e);
+      if (tailwindShadow && !/^(#[0-9a-f]{3,8}|(?:rgba?|hsla?)\([^)]*\))$/i.test(tailwindShadow[1]!)) return [];
       return colorValuesIn(e.replace(/\((?:line \d+|[^()]*:\d+(?::\d+)?)\)\s*$/, "")).slice(0, 1);
     });
   }
@@ -165,7 +168,10 @@ export function driftHealthCounts(drifts: DriftSignal[]): DriftHealthCounts {
     criticalCount: drifts.filter((d) => d.severity === "critical").length,
     accessibilityConflictCount: count("accessibility-conflict"),
     colorContrastCount: count("color-contrast"),
-    totalDriftCount: countFindings(drifts),
+    // Values in vendored shadcn files are the library's: out of the total,
+    // as they are out of the user's hardcoded count (hardcodedValueCount -
+    // vendoredDriftCount in the score).
+    totalDriftCount: Math.max(0, countFindings(drifts) - richContext.vendoredDriftCount),
     unusedComponentCount: count("unused-component"),
     repeatedPatternCount: count("repeated-pattern"),
     orphanedComponentCount: count("orphaned-component"),

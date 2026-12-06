@@ -62,4 +62,28 @@ describe("health metrics count values, not drift signals", () => {
     expect(counts.totalDriftCount).toBe(4);
     expect(counts.namingInconsistencyCount).toBe(1);
   });
+
+  const valueDrift = (location: string, affectedFiles: string[]): DriftSignal => ({
+    id: location, type: "hardcoded-value", severity: "warning",
+    source: { entityType: "component", entityId: location, entityName: "X", location },
+    message: "m", details: { affectedFiles }, detectedAt: new Date(),
+  });
+
+  it("does not count the colour inside a Tailwind shadow as a colour choice", () => {
+    const counts = driftHealthCounts([
+      valueDrift("src/Card.tsx:2", ["shadow-[0_4px_12px_#0001] (line 2)", "hover:shadow-[0_1px_2px_#0001] (line 3)", "bg-[#f5f5f5] (line 4)"]),
+      valueDrift("src/Glow.tsx:2", ["shadow-[#123456] (line 2)", "shadow-[#123456] (line 5)"]),
+    ]);
+    expect(counts.topHardcodedColor).toEqual({ value: "#123456", count: 2 });
+  });
+
+  it("leaves vendored shadcn values out of the total, as out of the user's count", () => {
+    const counts = driftHealthCounts([
+      valueDrift("src/components/ui/forms/select.tsx:9", ["color: #fff (line 9)", "color: #000 (line 10)"]),
+      valueDrift("src/app/page.tsx:3", ["color: #111 (line 3)"]),
+    ]);
+    expect(counts.vendoredDriftCount).toBe(2);
+    expect(counts.hardcodedValueCount - counts.vendoredDriftCount!).toBe(1);
+    expect(counts.totalDriftCount).toBe(1);
+  });
 });

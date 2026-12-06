@@ -83,6 +83,10 @@ export const HardcodedValueSchema = z.object({
   // JSX elements (or other style scopes) this value was set on. Colour
   // contrast only pairs a foreground and a background on the same element.
   elements: z.array(z.string()).optional(),
+  // Where else in this component the same property is set to the same value.
+  // Scanners keep one record per property and value; each repeat is still a
+  // hardcoded value of its own.
+  alsoAt: z.array(z.string()).optional(),
 });
 
 // Component metadata

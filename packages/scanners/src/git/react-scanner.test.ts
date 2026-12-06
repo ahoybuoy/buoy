@@ -216,6 +216,22 @@ describe('ReactComponentScanner', () => {
       expect(el('#fafafa')).toEqual(el('#333'));
       expect(el('#888')).not.toEqual(el('#fafafa'));
     });
+
+    it('keeps where a repeated value was written again', async () => {
+      vol.fromJSON({
+        '/project/src/Status.tsx': `export const Status = () => (
+  <div>
+    <span style={{ color: '#123456' }}>Open</span>
+    <span style={{ color: '#123456' }}>Closed</span>
+  </div>
+);`,
+      });
+      const scanner = new ReactComponentScanner({ projectRoot: '/project', include: ['src/**/*.tsx'] });
+      const result = await scanner.scan();
+      const values = (result.items[0]!.metadata.hardcodedValues || []).filter((v) => v.value === '#123456');
+      expect(values).toHaveLength(1);
+      expect([values[0]!.location, ...(values[0]!.alsoAt ?? [])]).toEqual(['line 3', 'line 4']);
+    });
   });
 
   describe('deprecation detection', () => {

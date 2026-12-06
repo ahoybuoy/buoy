@@ -1298,12 +1298,15 @@ export class ReactComponentScanner extends SignalAwareScanner<
     visit(node);
 
     // Deduplicate by value+property, keeping every element the value was on
+    // and every place it was written (two <span style={{color: "#123456"}}>
+    // are two hardcoded values).
     const seen = new Map<string, HardcodedValue>();
     return hardcoded.filter((h) => {
       const key = `${h.property}:${h.value}`;
       const kept = seen.get(key);
       if (kept) {
         if (h.elements?.length) kept.elements = [...new Set([...(kept.elements ?? []), ...h.elements])];
+        kept.alsoAt = [...(kept.alsoAt ?? []), h.location];
         return false;
       }
       seen.set(key, h);

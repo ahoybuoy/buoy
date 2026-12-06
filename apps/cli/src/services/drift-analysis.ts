@@ -160,6 +160,8 @@ export interface DriftAnalysisResult {
   /** Summary counts by severity */
   summary: {
     total: number;
+    /** Hardcoded values, one per occurrence; `total` counts signals. */
+    hardcodedValues: number;
     critical: number;
     warning: number;
     info: number;

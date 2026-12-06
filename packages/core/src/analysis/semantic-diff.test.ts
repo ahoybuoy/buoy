@@ -1,6 +1,7 @@
 // packages/core/src/analysis/semantic-diff.test.ts
 import { describe, it, expect } from "vitest";
 import { SemanticDiffEngine } from "./semantic-diff.js";
+import { countHardcodedValues } from "../models/drift.js";
 import type {
   Component,
   ComponentMetadata,
@@ -185,6 +186,23 @@ describe("SemanticDiffEngine", () => {
         );
         expect(colorDrift).toBeDefined();
         expect(colorDrift?.severity).toBe("warning");
+      });
+
+      it("lists a value once per place it is written, so repeats count", () => {
+        // Two <span style={{ color: "#123456" }}> in one component: the scanner
+        // keeps one record (alsoAt holds the repeat); both are hardcoded values.
+        const components = [
+          createMockComponentWithMetadata("Status", {
+            hardcodedValues: [
+              { type: "color", value: "#123456", property: "color", location: "line 3", alsoAt: ["line 7"] },
+              { type: "spacing", value: "13px", property: "padding", location: "line 3" },
+            ],
+          }),
+        ];
+        const result = engine.analyzeComponents(components, {});
+        const colour = result.drifts.find((d) => d.type === "hardcoded-value" && d.message.includes("color"))!;
+        expect(colour.details.affectedFiles).toEqual(["color: #123456 (line 3)", "color: #123456 (line 7)"]);
+        expect(countHardcodedValues(result.drifts.filter((d) => d.type === "hardcoded-value"))).toBe(3);
       });
 
       it("does not flag artwork files or SVG paint (2026-09 audit)", () => {
