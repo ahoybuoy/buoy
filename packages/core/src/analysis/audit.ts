@@ -378,6 +378,13 @@ export const MIN_SCORABLE_COMPONENTS = 5;
 /** Hardcoded design values per component at which Value Discipline reaches 0. */
 export const VALUE_DENSITY_FLOOR = 0.3;
 
+/**
+ * Values per component up to which "nearly there" is true: Value Discipline
+ * still holds 50 of 60 points. The band used to run to 0.3, where the pillar
+ * is already empty, so a repo scoring 60 read "Nearly there — just 77 left".
+ */
+const LOW_DENSITY = 0.05;
+
 export function calculateHealthScorePillar(
   metrics: HealthMetrics,
   options: { minComponents?: number } = {},
@@ -454,7 +461,7 @@ export function calculateHealthScorePillar(
       } else {
         suggestion += '. Create a design token file (e.g., tokens.css with CSS custom properties)';
       }
-    } else if (density > 0.3) {
+    } else if (density > LOW_DENSITY) {
       // Moderate
       suggestion = `${userHardcodedCount} hardcoded value${userHardcodedCount === 1 ? '' : 's'} to extract`;
       if (hasTailwind && hasShadcn) {

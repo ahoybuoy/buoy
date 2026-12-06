@@ -733,6 +733,18 @@ describe('calculateHealthScorePillar', () => {
       expect(result.suggestions.some(s => s.includes('Nearly there'))).toBe(true);
     });
 
+    it('does not say "nearly there" once Value Discipline has lost most of its points', () => {
+      // formbricks with values counted: 77 user values in 382 components (density 0.2),
+      // Value Discipline 20/60. The old 0.3 band read "Nearly there — just 77 left".
+      const result = calculateHealthScorePillar(makeMetrics({
+        componentCount: 382,
+        hardcodedValueCount: 77,
+      }));
+      expect(result.pillars.valueDiscipline.score).toBe(20);
+      expect(result.suggestions[0]).toMatch(/^77 hardcoded values to extract/);
+      expect(result.suggestions.join('\n')).not.toContain('Nearly there');
+    });
+
     it('low tier: includes worst file when it has multiple issues', () => {
       const result = calculateHealthScorePillar(makeMetrics({
         componentCount: 100,
