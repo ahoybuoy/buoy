@@ -181,6 +181,28 @@ export function createStableDriftId(
   return `drift:${type}:${entityName}:${Math.abs(hash).toString(16)}`;
 }
 
+/**
+ * How many hardcoded values a drift signal holds. Stylesheet, component and
+ * Tailwind findings group every value of a file or component into one signal
+ * and list each occurrence in `details.affectedFiles`, so counting signals
+ * reported "5 hardcoded values" for a site with ~190. Any other signal is one
+ * finding.
+ */
+export function valuesInDrift(drift: Pick<DriftSignal, "type" | "details">): number {
+  if (drift.type !== "hardcoded-value") return 1;
+  return Math.max(1, drift.details?.affectedFiles?.length ?? 0);
+}
+
+/** Hardcoded values across signals, counted one per occurrence. */
+export function countHardcodedValues(drifts: ReadonlyArray<Pick<DriftSignal, "type" | "details">>): number {
+  return drifts.reduce((n, d) => (d.type === "hardcoded-value" ? n + valuesInDrift(d) : n), 0);
+}
+
+/** Findings across signals: each hardcoded value once, every other signal once. */
+export function countFindings(drifts: ReadonlyArray<Pick<DriftSignal, "type" | "details">>): number {
+  return drifts.reduce((n, d) => n + valuesInDrift(d), 0);
+}
+
 // Helper to get severity weight for sorting
 export function getSeverityWeight(severity: Severity): number {
   switch (severity) {

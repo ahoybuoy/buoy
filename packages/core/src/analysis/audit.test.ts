@@ -694,6 +694,19 @@ describe('calculateHealthScorePillar', () => {
       )).toBe(true);
     });
 
+    it('severe tier: does not tell a repo with tokens to create a token file', () => {
+      // Lambgoat (plain CSS, tokens.css) has 188 tokens and 368 literals in 54 views.
+      const result = calculateHealthScorePillar(makeMetrics({
+        componentCount: 54,
+        tokenCount: 188,
+        hardcodedValueCount: 368,
+      }));
+      const s = result.suggestions[0]!;
+      expect(s).toMatch(/^368 hardcoded values .* high density/);
+      expect(s).not.toContain('Create a design token file');
+      expect(s).toContain('You already define 188 tokens');
+    });
+
     it('moderate tier: Tailwind + shadcn advice uses cn() utility', () => {
       const result = calculateHealthScorePillar(makeMetrics({
         componentCount: 20,

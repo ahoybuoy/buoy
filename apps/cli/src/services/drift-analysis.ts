@@ -20,7 +20,7 @@ import type { BuoyConfig } from "../config/schema.js";
 import { ScanOrchestrator } from "../scan/orchestrator.js";
 import { consolidateRepeatedPatterns } from "./repeated-patterns.js";
 import { checkStylesheets, stylesheetIssuesToDrifts } from "./stylesheet-drift.js";
-import { getSeverityWeight, classifyFileContext, findStringLiterals, type ExemptFileContext, type NotedValue } from "@buoy-design/core";
+import { getSeverityWeight, classifyFileContext, countHardcodedValues, findStringLiterals, type ExemptFileContext, type NotedValue } from "@buoy-design/core";
 import { IntentJudge } from "./intent-judge.js";
 import { readFileSync } from "fs";
 import {
@@ -178,12 +178,15 @@ const SEVERITY_ORDER: Record<Severity, number> = {
  */
 export function calculateDriftSummary(drifts: DriftSignal[]): {
   total: number;
+  /** Hardcoded values, one per occurrence; `total` counts signals, which group a file's values. */
+  hardcodedValues: number;
   critical: number;
   warning: number;
   info: number;
 } {
   return {
     total: drifts.length,
+    hardcodedValues: countHardcodedValues(drifts),
     critical: drifts.filter((d) => d.severity === "critical").length,
     warning: drifts.filter((d) => d.severity === "warning").length,
     info: drifts.filter((d) => d.severity === "info").length,

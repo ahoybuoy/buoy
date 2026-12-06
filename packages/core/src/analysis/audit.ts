@@ -48,7 +48,7 @@ export interface HealthMetrics {
   componentCount: number;
   /** Total design tokens defined */
   tokenCount: number;
-  /** Number of hardcoded-value drift signals */
+  /** Hardcoded values, one per occurrence (not per drift signal; see countHardcodedValues) */
   hardcodedValueCount: number;
   /** Number of unused-token drift signals */
   unusedTokenCount: number;
@@ -66,7 +66,7 @@ export interface HealthMetrics {
   hasUtilityFramework: boolean;
   /** Whether a design system library (MUI, Chakra, shadcn, etc.) is detected */
   hasDesignSystemLibrary: boolean;
-  /** Total drift signals of ALL types (hardcoded-value, naming-inconsistency, repeated-pattern, etc.) */
+  /** Findings of ALL types: each hardcoded value once, every other drift signal once (countFindings) */
   totalDriftCount?: number;
   /** Number of unused-component drift signals (dead code) */
   unusedComponentCount?: number;
@@ -88,7 +88,7 @@ export interface HealthMetrics {
   frameworkSprawlCount?: number;
   /** Number of files with >2 hardcoded values (severe maintenance burden) */
   highDensityFileCount?: number;
-  /** Number of drift signals from vendored/template components (e.g., shadcn/ui) */
+  /** Hardcoded values in vendored/template components (e.g., shadcn/ui) */
   vendoredDriftCount?: number;
   /** Most common hardcoded color (for suggestions) */
   topHardcodedColor?: { value: string; count: number };
@@ -448,6 +448,9 @@ export function calculateHealthScorePillar(
         suggestion += '. Add values to your Tailwind theme config instead of using arbitrary values';
       } else if (hasMui) {
         suggestion += '. Use the `sx` prop or `theme.palette` instead of inline colors';
+      } else if (metrics.tokenCount > 0) {
+        // The repo already has tokens; telling it to create a token file is false.
+        suggestion += `. You already define ${metrics.tokenCount} token${metrics.tokenCount === 1 ? '' : 's'}: use them where the value matches and add tokens for the rest`;
       } else {
         suggestion += '. Create a design token file (e.g., tokens.css with CSS custom properties)';
       }

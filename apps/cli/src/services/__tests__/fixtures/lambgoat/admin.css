@@ -1,0 +1,37 @@
+﻿.a-cards .card-title {
+    color: blue;
+    font-size: 18px;
+}
+
+.a-cards .card {
+    margin: 6px;
+}
+
+.exception-preview {
+    color: #69c;
+}
+
+.exception-preview:hover {
+    color: #0077cc;
+    cursor: pointer;
+}
+
+.badge-count {
+    font-size:15px;
+    margin-bottom:0px;
+    background-color:#c93;
+    color:white;
+}
+
+/* Force white text on all Bootstrap bg-* badges */
+.badge[class*="bg-"] {
+    color: #fff !important;
+}
+
+/* Admin status badge classes */
+.badge-today      { background-color: #06b6d4; color: #fff; }
+.badge-scheduled  { background-color: #f97316; color: #fff; }
+.badge-active     { background-color: #16a34a; color: #fff; }
+.badge-completed  { background-color: #64748b; color: #fff; }
+.badge-review     { background-color: #dc2626; color: #fff; }
+.badge-auto       { background-color: #0891b2; color: #fff; }
