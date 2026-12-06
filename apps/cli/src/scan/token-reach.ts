@@ -12,9 +12,10 @@
  * only it defines. Buoy's own config and docs do not count: naming a file to
  * Buoy does not put it on a page.
  */
-import { readFile } from "node:fs/promises";
-import { basename, extname, join } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { basename, extname, join, posix } from "node:path";
 import { glob } from "glob";
+import { minimatch } from "minimatch";
 import type { DesignToken } from "@buoy-design/core";
 
 /** Token sources whose names only resolve when their stylesheet is loaded. */
@@ -22,7 +23,7 @@ const STYLESHEET_SOURCES = new Set(["css", "scss"]);
 /** DESIGN.md and theme files also yield "css" tokens; only stylesheets are linked from pages. */
 const STYLESHEET_FILE = /\.(css|scss|sass|less)$/i;
 
-const SEARCHED = "**/*.{css,scss,sass,less,html,htm,cshtml,razor,vbhtml,aspx,master,js,jsx,mjs,cjs,ts,tsx,vue,svelte,astro,json,erb,php,twig,liquid,hbs,njk,ejs,pug,jinja,jinja2,j2,xml,config,csproj,styl}";
+const SEARCHED = "**/*.{css,scss,sass,less,html,htm,cshtml,razor,vbhtml,aspx,master,js,jsx,mjs,cjs,ts,tsx,vue,svelte,astro,mdx,json,erb,php,twig,liquid,hbs,njk,ejs,pug,jinja,jinja2,j2,xml,config,csproj,styl}";
 const IGNORED = [
   "**/node_modules/**", "**/.git/**", "**/dist/**", "**/build/**", "**/.next/**", "**/out/**", "**/coverage/**",
   "**/.buoy/**", "**/bin/**", "**/obj/**",
@@ -30,7 +31,8 @@ const IGNORED = [
   "**/buoy.config.*", "**/.buoy.yaml", "**/.buoy.yml", "**/.buoy.json",
   "**/package-lock.json", "**/pnpm-lock.yaml", "**/yarn.lock",
 ];
-const MAX_FILE_BYTES = 1_000_000;
+// A file this big is not read; it could link anything, so nothing is judged.
+const MAX_FILE_BYTES = 20_000_000;
 const MAX_FILES = 25_000;
 
 export interface UnloadedTokenFile {
@@ -79,7 +81,90 @@ function escape(s: string): string {
 function referencePattern(path: string): RegExp {
   const file = basename(path);
   const stem = basename(path, extname(path)).replace(/^_/, "");
-  return new RegExp(`(^|[^\\w.-])${escape(file)}(?![\\w-])|['"\`(/]_?${escape(stem)}(\\.\\w+)?['"\`)]`);
+  return new RegExp(`(^|[^\\w.-])${escape(file)}(?![\\w-])|['"\`(/]_?${escape(stem)}(\\.\\w+)?['"\`)]`, "g");
+}
+
+const PATH_CHAR = /[\w@~.\/\\-]/;
+
+/** The whole path written around a match: `~/css/tokens.css`, `../styles/tokens`. */
+function pathAround(content: string, at: number): string {
+  let start = at;
+  let end = at;
+  while (start > 0 && PATH_CHAR.test(content[start - 1]!)) start--;
+  while (end < content.length && PATH_CHAR.test(content[end]!)) end++;
+  return content.slice(start, end).replace(/\\/g, "/");
+}
+
+/** The ways a reference can spell this stylesheet's path: with or without extension and Sass underscore. */
+function pathForms(path: string): string[] {
+  const dir = posix.dirname(path);
+  const file = basename(path);
+  const names = [file, file.replace(/^_/, "")];
+  const forms = new Set<string>();
+  for (const name of names) {
+    for (const n of [name, name.slice(0, name.length - extname(name).length)]) forms.add(dir === "." ? n : `${dir}/${n}`);
+  }
+  return [...forms];
+}
+
+/**
+ * Does a path written in `from` name this stylesheet? A bare name
+ * (`tokens.css`, `@use 'tokens'`) may be any file of that name. A path with
+ * folders has to be this file's: resolved from the file that wrote it, or
+ * the end of this file's path (`~/css/tokens.css`, `wwwroot/css/tokens.css`,
+ * `/css/tokens.css` from a web root). `archive/tokens.css` is not
+ * `src/live/tokens.css`.
+ */
+function namesStylesheet(written: string, from: string, path: string): boolean {
+  const ref = written.replace(/[?#].*$/, "");
+  if (!ref.includes("/")) return true;
+  const forms = pathForms(path);
+  if (/^\.\.?\//.test(ref) && forms.includes(posix.normalize(posix.join(posix.dirname(from), ref)))) return true;
+  // Server templates resolve relative URLs from the page, not the file: compare the rest.
+  const tail = ref.replace(/^(?:\.\.?\/)+/, "").replace(/^~?\/+/, "").replace(/^@\//, "");
+  return tail !== "" && forms.some((f) => f === tail || f.endsWith(`/${tail}`));
+}
+
+function references(content: string, from: string, path: string, re: RegExp): boolean {
+  for (const m of content.matchAll(re)) {
+    const at = m.index! + Math.max(0, m[0].search(/\w/));
+    if (namesStylesheet(pathAround(content, at), from, path)) return true;
+  }
+  return false;
+}
+
+/**
+ * Globs that load stylesheets: Vite's `import.meta.glob('./styles/*.css')`
+ * (from the importing file, or the root for `/src/...`) and BundlerMinifier
+ * `inputFiles` globs (from bundleconfig.json's folder).
+ */
+function loadingGlobs(content: string, from: string): string[] {
+  const written: string[] = [];
+  for (const call of content.matchAll(/import\.meta\.glob(?:Eager)?\s*(?:<[^>]*>)?\(\s*(\[[^\]]*\]|['"`][^'"`]+['"`])/g)) {
+    for (const q of call[1]!.matchAll(/['"`]([^'"`]+)['"`]/g)) written.push(q[1]!);
+  }
+  if (basename(from).toLowerCase() === "bundleconfig.json") {
+    for (const list of content.matchAll(/"inputFiles"\s*:\s*\[([^\]]*)\]/g)) {
+      for (const q of list[1]!.matchAll(/"([^"]*[*?{][^"]*)"/g)) written.push(q[1]!);
+    }
+  }
+  const dir = posix.dirname(from);
+  return written
+    .filter((g) => !g.startsWith("!"))
+    .map((g) => g.replace(/\\/g, "/"))
+    .map((g) => (g.startsWith("/") ? g.slice(1) : posix.normalize(posix.join(dir, g))));
+}
+
+/**
+ * The parts of a file that can load a stylesheet. An MDX page imports with
+ * ESM lines; its prose and code samples only talk about files.
+ */
+function loadingText(file: string, content: string): { refs: string; uses: string } {
+  if (!/\.mdx$/i.test(file)) return { refs: content, uses: content };
+  const code = content.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, "");
+  const refs = code.split("\n").filter((line) => /^\s*(import|export)\b/.test(line)).join("\n");
+  const uses = code.replace(/`[^`\n]*`/g, "");
+  return { refs, uses };
 }
 
 /**
@@ -120,17 +205,21 @@ export async function assessTokenReach(projectRoot: string, tokens: DesignToken[
     const file = rel.replace(/\\/g, "/");
     let content: string;
     try {
+      // Unread, a file could hold the only link: judge nothing, as past MAX_FILES.
+      if ((await stat(join(projectRoot, rel))).size > MAX_FILE_BYTES) return { unloaded: [] };
       content = await readFile(join(projectRoot, rel), "utf-8");
     } catch {
       continue;
     }
-    if (content.length > MAX_FILE_BYTES) continue;
+    const { refs, uses } = loadingText(file, content);
+    const globs = loadingGlobs(refs, file);
     for (const { path, re } of patterns) {
-      if (path !== file && !referenced.has(path) && re.test(content)) referenced.add(path);
+      if (path === file || referenced.has(path)) continue;
+      if (references(refs, file, path, re) || globs.some((g) => minimatch(path, g, { dot: true }))) referenced.add(path);
     }
     // Every token file is linked or imported somewhere: nothing left to judge.
     if (referenced.size === patterns.length) return { unloaded: [] };
-    for (const m of content.matchAll(/var\(\s*(--[\w-]+)|(\$[\w-]+)(?![\w-]|\s*:)/g)) {
+    for (const m of uses.matchAll(/var\(\s*(--[\w-]+)|(\$[\w-]+)(?![\w-]|\s*:)/g)) {
       const name = m[1] ?? m[2]!;
       const users = usedNames.get(name) ?? new Set<string>();
       if (users.size < 2) usedNames.set(name, users.add(file));

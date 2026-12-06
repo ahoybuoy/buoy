@@ -115,3 +115,45 @@ describe("token files nothing loads", () => {
 function configNaming(files: string[], extra: { discovered?: boolean } = {}): BuoyConfig {
   return { project: { name: "t" }, sources: { tokens: { enabled: true, files, canonical: [], ...extra } }, drift: {}, system: {}, health: {}, claude: {}, output: {}, experimental: {} } as unknown as BuoyConfig;
 }
+
+describe("token reach: what counts as loading a stylesheet (CodeRabbit on #51)", () => {
+  async function unloadedIn(files: Record<string, string>, tokenFiles: string[]): Promise<string[]> {
+    const root = project(files);
+    // Judged on every token scanned, as the scan judges them.
+    const { unloadedTokenFiles } = await new ScanOrchestrator(configNaming(tokenFiles), root).scanTokens();
+    return (unloadedTokenFiles ?? []).map((f) => f.path);
+  }
+
+  it("reads an MDX page's imports, not its prose", async () => {
+    expect(await unloadedIn({
+      "src/styles/tokens.css": ":root { --brand-mdx: #123456; }",
+      "src/pages/index.mdx": "import '../styles/tokens.css'\n\n# Home\n",
+      "docs/notes.css": ":root { --notes-only: 3px; }",
+      "docs/guide.mdx": "# Guide\n\nEdit notes.css to change the gap, e.g. `var(--notes-only)`.\n\n```css\n@import 'notes.css';\n```\n",
+    }, ["src/styles/tokens.css", "docs/notes.css"])).toEqual(["docs/notes.css"]);
+  });
+
+  it("tells two stylesheets with the same file name apart", async () => {
+    expect(await unloadedIn({
+      "src/live/tokens.css": ":root { --radius-sm: 4px; }",
+      "archive/tokens.css": ":root { --radius-sm: 8px; }",
+      "index.html": "<link rel=\"stylesheet\" href=\"src/live/tokens.css\">",
+    }, ["src/live/tokens.css", "archive/tokens.css"])).toEqual(["archive/tokens.css"]);
+  });
+
+  it("does not take a file too big to read as proof nothing loads a stylesheet", async () => {
+    // An index.html past the 1 MB read limit linked tokens.css; the link was
+    // skipped and tokens.css called unloaded.
+    const big = `<link rel="stylesheet" href="tokens.css">\n${"<p>filler</p>\n".repeat(90_000)}`;
+    expect(big.length).toBeGreaterThan(1_000_000);
+    expect(await unloadedIn({ "tokens.css": ":root { --gap-big: 5px; }", "index.html": big }, ["tokens.css"])).toEqual([]);
+  });
+
+  it("follows an import.meta.glob of stylesheets", async () => {
+    expect(await unloadedIn({
+      "src/styles/tokens.css": ":root { --glob-brand: #abcdef; }",
+      "src/other/stray.css": ":root { --stray: 1px; }",
+      "src/main.ts": "const styles = import.meta.glob('./styles/*.css', { eager: true });\n",
+    }, ["src/styles/tokens.css", "src/other/stray.css"])).toEqual(["src/other/stray.css"]);
+  });
+});
