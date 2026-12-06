@@ -274,6 +274,25 @@ describe("value rows (CodeRabbit on #51)", () => {
     expect(valueFindings([...drifts, ...utilityDrifts])).toHaveLength(2);
   });
 
+  it("merges the two checks' rows for writes with no line, as for located ones", () => {
+    // CodeRabbit on #52 (33eaf98): a template write ("template", no line)
+    // skipped the merge, so the component and utility checks each listed it.
+    const card = component([
+      { type: "color", value: "#ff0000", property: "color", location: "template" },
+      { type: "color", value: "#ff0000", property: "color", location: "template" },
+    ]);
+    const utilities = detectTokenUtilities([card], [{ file: "src/theme.ts", content: "export { getColor };\n" }]);
+    const utilityDrifts = checkTokenUtilityUsage([card], utilities);
+    const { drifts } = new SemanticDiffEngine().analyzeComponents([card], {});
+    const rows = valueFindings([...drifts, ...utilityDrifts]);
+    // Two writes, each listed once, at the component check's severity.
+    expect(rows.map((f) => [f.line, f.value, f.severity])).toEqual([
+      [undefined, "#ff0000", "warning"],
+      [undefined, "#ff0000", "warning"],
+    ]);
+    expect(countBySeverity([...drifts, ...utilityDrifts]).total).toBe(2);
+  });
+
   it("still counts and lists a hardcoded-value finding that names no value", () => {
     const drift = {
       id: "d", type: "hardcoded-value", severity: "info", message: "Card hardcodes a value",

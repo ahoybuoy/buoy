@@ -104,19 +104,16 @@ const RANK: Record<Severity, number> = { critical: 2, warning: 1, info: 0 };
  * either names. A check is known by its finding's id: the utility check
  * makes one finding per write, all with one id, so identical writes on one
  * line add up within it. Two components on one line are two sets of writes.
+ * A write with no line (a template's) merges the same way.
  */
 export function valueFindings(drifts: DriftSignal[]): ValueFinding[] {
-  // value on a line, per component -> finding id -> the rows it names there
+  // value on a line (or with no line: "template"), per component -> finding
+  // id -> the rows it names there
   const seen = new Map<string, Map<string, ValueFinding[]>>();
-  const unlocated: ValueFinding[] = [];
   for (const drift of drifts) {
     if (drift.type !== "hardcoded-value") continue;
     for (const row of driftValues(drift)) {
-      if (row.line === undefined) {
-        unlocated.push(row);
-        continue;
-      }
-      const key = JSON.stringify([drift.source.entityId, row.file, row.line, row.label, row.value]);
+      const key = JSON.stringify([drift.source.entityId, row.file, row.line ?? null, row.label, row.value]);
       const checks = seen.get(key) ?? new Map<string, ValueFinding[]>();
       checks.set(drift.id, [...(checks.get(drift.id) ?? []), row]);
       seen.set(key, checks);
@@ -131,7 +128,7 @@ export function valueFindings(drifts: DriftSignal[]): ValueFinding[] {
     const token = all.find((r) => r.token)?.token;
     rows.push(...most.map((r) => ({ ...r, severity, ...(token && !r.token ? { token } : {}) })));
   }
-  return [...rows, ...unlocated].sort((a, b) => a.file.localeCompare(b.file) || (a.line ?? 0) - (b.line ?? 0));
+  return rows.sort((a, b) => a.file.localeCompare(b.file) || (a.line ?? 0) - (b.line ?? 0));
 }
 
 /**
