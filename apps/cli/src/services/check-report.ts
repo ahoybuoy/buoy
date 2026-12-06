@@ -145,8 +145,13 @@ export interface CheckReportInput {
   /** Tokens the check used, to say when a suggested token lives only in a file nothing loads. */
   tokens?: DesignToken[];
   unloadedTokenFiles?: UnloadedTokenFile[];
-  /** Colours the committed code uses (committedColorFiles); set for --staged. */
+  /** Colours the committed code uses (committedColorFiles); set for --staged and path checks. */
   committedColors?: Map<string, Set<string>> | null;
+  /**
+   * "change": staged changes, compared with everything committed.
+   * "path": a file or folder, compared with every other committed file.
+   */
+  scope?: "change" | "path";
   /** Most value lines to print. */
   limit?: number;
   /** How to get every value, for the "… and N more" line. */
@@ -193,8 +198,12 @@ export function formatCheckReport(input: CheckReportInput): string[] {
   const committed = input.committedColors ?? null;
   const fresh = committed ? newColors(findings, committed) : [];
   const freshKeys = new Set(fresh.map(normalizeColor));
+  const pathScope = input.scope === "path";
   if (fresh.length > 0) {
-    lines.push(`Adds ${fresh.length} color${fresh.length === 1 ? "" : "s"} this codebase has never used: ${fresh.join(", ")}`);
+    const n = `${fresh.length} color${fresh.length === 1 ? "" : "s"}`;
+    lines.push(pathScope
+      ? `Uses ${n} no other file in this codebase uses: ${fresh.join(", ")}`
+      : `Adds ${n} this codebase has never used: ${fresh.join(", ")}`);
     lines.push("");
   }
 
@@ -215,7 +224,7 @@ export function formatCheckReport(input: CheckReportInput): string[] {
       note = `→ ${f.token}${unloadedOnly.has(tokenName(f.token)) ? " *" : ""}`;
     } else if (committed && isColorValue(f.value)) {
       const key = normalizeColor(f.value);
-      if (freshKeys.has(key)) note = "new to this codebase";
+      if (freshKeys.has(key)) note = pathScope ? "only here" : "new to this codebase";
       else {
         const elsewhere = [...(committed.get(key) ?? [])].filter((p) => p !== f.file).length;
         if (elsewhere > 0) note = `also in ${elsewhere} file${elsewhere === 1 ? "" : "s"}`;

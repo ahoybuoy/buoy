@@ -2,7 +2,8 @@
 import { stagedChangedLines } from "../services/changed-lines.js";
 import { formatNotedLine, summarizeNoted } from "../services/intent-judge.js";
 import { Command } from "commander";
-import { dirname } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { loadConfig, getConfigPath } from "../config/loader.js";
 import { buildAutoConfig } from "../config/auto-detect.js";
 import type { BuoyConfig } from "../config/schema.js";
@@ -184,6 +185,26 @@ export function filterScannableFiles(files: string[]): string[] {
 }
 
 /**
+ * A file or folder inside this project, as the project-relative path ("" for
+ * the root). Such a target is checked with the project's own config and
+ * tokens; only files outside any project and URLs take the single-source path.
+ */
+export function projectPathTarget(target: string, cwd: string = process.cwd()): { root: string; path: string } | null {
+  const abs = resolve(cwd, target);
+  if (!existsSync(abs)) return null;
+  const configPath = getConfigPath(cwd);
+  const root = configPath ? dirname(configPath) : cwd;
+  const rel = relative(root, abs).replace(/\\/g, "/");
+  if (rel.startsWith("..") || isAbsolute(rel)) return null;
+  return { root, path: rel };
+}
+
+/** Is this project-relative file the path, or inside it? */
+export function inProjectPath(file: string, path: string): boolean {
+  return path === "" || file === path || file.startsWith(`${path}/`);
+}
+
+/**
  * Check if a drift signal is from a staged file
  */
 export function isFromStagedFile(
@@ -300,7 +321,9 @@ export function createCheckCommand(): Command {
           fixture: options.fixture,
         });
 
-        if (actualInputMode !== "project") {
+        const pathTarget = actualInputMode === "local-file" && resolvedTarget ? projectPathTarget(resolvedTarget) : null;
+
+        if (actualInputMode !== "project" && !pathTarget) {
           if (options.staged) {
             throw new Error("--staged is not supported with --url/--fixture or direct file/URL targets");
           }
@@ -422,6 +445,16 @@ export function createCheckCommand(): Command {
         if (options.staged && stagedFiles.length > 0) {
           drifts = drifts.filter((d) => isFromStagedFile(d, stagedFiles));
           noted = noted.filter((n) => stagedFiles.some((f) => f === n.file || f.endsWith(`/${n.file}`) || n.file.endsWith(`/${f}`)));
+        }
+
+        // `buoy drift check <file or folder>`: that path's findings only.
+        const targetPath = pathTarget ? relative(projectRoot, resolve(pathTarget.root, pathTarget.path)).replace(/\\/g, "/") : "";
+        if (targetPath) {
+          drifts = drifts.filter((d) => {
+            const file = (d.source.location ?? "").replace(/:\d+(?::\d+)?$/, "");
+            return file !== "" && inProjectPath(file, targetPath);
+          });
+          noted = noted.filter((n) => inProjectPath(n.file, targetPath));
         }
 
         // Determine exit code using shared utility
@@ -586,11 +619,20 @@ export function createCheckCommand(): Command {
 
         // Default text format
         if (!options.quiet) {
+          // "Never used" is judged against the last commit: for staged changes,
+          // everything committed; for a path, every committed file outside it.
+          let committedColors = options.staged || targetPath ? committedColorFiles(projectRoot) : null;
+          if (committedColors && targetPath && !options.staged) {
+            for (const [color, files] of committedColors) {
+              for (const file of files) if (inProjectPath(file, targetPath)) files.delete(file);
+              if (files.size === 0) committedColors.delete(color);
+            }
+          }
           printCheckResult(drifts, exitCode, failOn, {
             tokens: result.tokens,
             unloadedTokenFiles: result.unloadedTokenFiles,
-            // "Never used" is judged against the last commit, so only for staged changes.
-            committedColors: options.staged ? committedColorFiles(projectRoot) : null,
+            committedColors,
+            scope: targetPath && !options.staged ? "path" : "change",
             limit: options.verbose ? Infinity : undefined,
             moreHint: `buoy drift check${options.staged ? " --staged" : ""} --json lists every value`,
           });

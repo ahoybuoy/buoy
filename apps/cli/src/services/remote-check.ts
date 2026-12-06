@@ -151,7 +151,10 @@ export async function runSingleSourceOrRemoteCheck(
 
     const inferred = inferSourceConfig(sourceRelPath, fixture);
     if (!inferred) {
-      throw new Error(`Unsupported source type for drift check: ${sourceRelPath}`);
+      // Name the user's file, not the temp copy (src/remote-fixture.css).
+      throw new Error(
+        `Unsupported source type for drift check: ${sourceNameRef} (checks .tsx, .jsx, .vue, .svelte, .astro, .html, .md, .mdx, .css and .scss files)`,
+      );
     }
 
     const hasContextAssets = tokenFiles.length > 0 || !!fixture?.config;
@@ -441,6 +444,15 @@ function inferSourceConfig(sourceRelPath: string, fixture: FixtureManifest | nul
       sourceConfig: {
         svelte: { enabled: true, include: [sourceRelPath], exclude: [] },
         tailwind: { enabled: true, files: [sourceRelPath], exclude: [] },
+        tokens: { enabled: true, files: [sourceRelPath] },
+      } as any,
+    };
+  }
+  if (ext === ".css" || ext === ".scss") {
+    // The stylesheet check reads every value; the file's own custom
+    // properties are the only tokens it knows.
+    return {
+      sourceConfig: {
         tokens: { enabled: true, files: [sourceRelPath] },
       } as any,
     };
