@@ -154,6 +154,20 @@ describe("union members that name a choice are not design tokens", () => {
     expect(metrics.orphanedTokenCount).toBe(3);
   });
 
+  it("compares with the canonical tokens only when the code holds a value token", async () => {
+    // CodeRabbit on #49: with only name-only members in the code, nothing is
+    // compared, as in a project whose scan finds no code tokens at all.
+    // There is no implementation to compare with, so every canonical token
+    // would read "not implemented" (the code may use the canonical file
+    // itself). Before #49 the names made the code side non-empty: 4 orphans
+    // for the names, and --color-brand called unimplemented.
+    const root = project({ ...files, "src/types.ts": "export type Status = 'open' | 'closed';\nexport type ButtonColor = 'primary' | 'danger';\n" });
+    const cfg = await config(root);
+    cfg.sources.tokens = { ...cfg.sources.tokens!, canonical: ["src/styles/**"] };
+    const metrics = await gatherHealthMetrics(cfg, { text: "" }, false, root);
+    expect(metrics.orphanedTokenCount).toBe(0);
+  });
+
   it("keeps the names in the scan, marked, and leaves them out of the summary", async () => {
     const root = project(files);
     const { tokens } = await new ScanOrchestrator(await config(root), root).scan({ sources: ["tokens"] });

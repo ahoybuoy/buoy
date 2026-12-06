@@ -893,6 +893,10 @@ export class DriftAnalysisService {
       }
     }
 
+    // Compared only when the code holds a value token. With none (no code
+    // tokens at all, or only name-only union members) there is no
+    // implementation to compare with: every canonical token would read "not
+    // implemented", though the code may use the canonical file itself.
     if (
       classifiedTokens.canonical.length > 0 &&
       classifiedTokens.code.length > 0
