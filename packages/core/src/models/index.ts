@@ -15,6 +15,7 @@ export {
   ComponentMetadataSchema,
   createComponentId,
   normalizeComponentName,
+  locationLine,
 } from './component.js';
 
 export type {

@@ -8,16 +8,13 @@
  */
 
 import type { Component, DriftSignal, ComponentSource } from "../../models/index.js";
-import { createStableDriftId } from "../../models/index.js";
+import { createStableDriftId, locationLine } from "../../models/index.js";
 
 /**
  * Safely get path from component source (handles discriminated union)
  */
 function getSourcePath(source: ComponentSource): string | null {
-  if (source.type === "react" || source.type === "vue" || source.type === "svelte") {
-    return source.path;
-  }
-  return null;
+  return "path" in source && typeof source.path === "string" ? source.path : null;
 }
 
 // Common design token utility function patterns
@@ -165,7 +162,11 @@ export function checkTokenUtilityUsage(
       const availableUtils = utilityAnalysis.utilitiesByCategory.get(category);
       if (!availableUtils || availableUtils.length === 0) continue;
 
-      // Found a hardcoded value that has a utility available
+      // Found a hardcoded value that has a utility available. The value's
+      // location is often "line 12": give the file, and list the value so a
+      // report that counts it can show it.
+      const path = getSourcePath(component.source);
+      const line = locationLine(hardcoded.location);
       drifts.push({
         id: createStableDriftId("hardcoded-value", component.name, {
           property: hardcoded.property,
@@ -177,12 +178,13 @@ export function checkTokenUtilityUsage(
           entityType: "component",
           entityId: component.id,
           entityName: component.name,
-          location: hardcoded.location || getSourcePath(component.source) || "",
+          location: path ? (line !== undefined ? `${path}:${line}` : path) : hardcoded.location || "",
         },
         message: `Component "${component.name}" has hardcoded ${hardcoded.type} value "${hardcoded.value}" that could use ${availableUtils[0]}`,
         details: {
           expected: `Use token utility: ${availableUtils.join(" or ")}`,
           actual: `Hardcoded value: ${hardcoded.value}`,
+          values: [{ ...(line !== undefined ? { line } : {}), property: hardcoded.property, value: hardcoded.value }],
           suggestions: [
             `Replace "${hardcoded.value}" with ${availableUtils[0]}(...)`,
             `Available utilities: ${availableUtils.join(", ")}`,
