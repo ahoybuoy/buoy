@@ -85,14 +85,35 @@ function referencePattern(path: string): RegExp {
 }
 
 const PATH_CHAR = /[\w@~.\/\\-]/;
+const QUOTED_CHAR = /[^'"`\n<>(){};,]/;
 
-/** The whole path written around a match: `~/css/tokens.css`, `../styles/tokens`. */
-function pathAround(content: string, at: number): string {
+/**
+ * Forward slashes, one between folders: `wwwroot\css` (Windows) and
+ * `wwwroot\\css\\tokens.css` (the same path, JSON-escaped) are `wwwroot/css`.
+ */
+function slashes(path: string): string {
+  return path.replace(/[\\/]+/g, "/");
+}
+
+/**
+ * The paths written around a match: the run of path characters
+ * (`~/css/tokens.css`, `../styles/tokens`), and when the match sits in a
+ * quoted string, the whole string, which may hold spaces
+ * (`"styles/design system/tokens.css"`).
+ */
+function pathsAround(content: string, at: number): string[] {
   let start = at;
   let end = at;
   while (start > 0 && PATH_CHAR.test(content[start - 1]!)) start--;
   while (end < content.length && PATH_CHAR.test(content[end]!)) end++;
-  return content.slice(start, end).replace(/\\/g, "/");
+  const paths = [content.slice(start, end)];
+  let qs = start;
+  let qe = end;
+  while (qs > 0 && QUOTED_CHAR.test(content[qs - 1]!)) qs--;
+  while (qe < content.length && QUOTED_CHAR.test(content[qe]!)) qe++;
+  const quote = content[qs - 1];
+  if ((qs < start || qe > end) && quote && /['"`]/.test(quote) && content[qe] === quote) paths.push(content.slice(qs, qe));
+  return paths.map(slashes);
 }
 
 /** The ways a reference can spell this stylesheet's path: with or without extension and Sass underscore. */
@@ -128,32 +149,58 @@ function namesStylesheet(written: string, from: string, path: string): boolean {
 function references(content: string, from: string, path: string, re: RegExp): boolean {
   for (const m of content.matchAll(re)) {
     const at = m.index! + Math.max(0, m[0].search(/\w/));
-    if (namesStylesheet(pathAround(content, at), from, path)) return true;
+    if (pathsAround(content, at).some((written) => namesStylesheet(written, from, path))) return true;
   }
   return false;
+}
+
+/** A quoted `!path`: a glob's exclusion (`'!./styles/archive.css'`), which names a file to leave out. */
+const EXCLUSION = /(['"`])!(?=[\w.\/\\~@*{])(?:(?!\1)[^\n])*\1/g;
+
+/** Files a glob group loads: one of its patterns matches and none of its `!` exclusions. */
+interface LoadingGlob {
+  include: string[];
+  exclude: string[];
 }
 
 /**
  * Globs that load stylesheets: Vite's `import.meta.glob('./styles/*.css')`
  * (from the importing file, or the root for `/src/...`) and BundlerMinifier
- * `inputFiles` globs (from bundleconfig.json's folder).
+ * `inputFiles` globs (from bundleconfig.json's folder). A `!` pattern
+ * excludes from the call or list it is written in.
  */
-function loadingGlobs(content: string, from: string): string[] {
-  const written: string[] = [];
+function loadingGlobs(content: string, from: string): LoadingGlob[] {
+  const groups: string[][] = [];
   for (const call of content.matchAll(/import\.meta\.glob(?:Eager)?\s*(?:<[^>]*>)?\(\s*(\[[^\]]*\]|['"`][^'"`]+['"`])/g)) {
-    for (const q of call[1]!.matchAll(/['"`]([^'"`]+)['"`]/g)) written.push(q[1]!);
+    groups.push([...call[1]!.matchAll(/['"`]([^'"`]+)['"`]/g)].map((q) => q[1]!));
   }
   if (basename(from).toLowerCase() === "bundleconfig.json") {
     for (const list of content.matchAll(/"inputFiles"\s*:\s*\[([^\]]*)\]/g)) {
-      for (const q of list[1]!.matchAll(/"([^"]*[*?{][^"]*)"/g)) written.push(q[1]!);
+      // Literal entries are found as references; only globs need matching.
+      const entries = [...list[1]!.matchAll(/"([^"]*)"/g)].map((q) => q[1]!);
+      if (entries.some((e) => !e.startsWith("!") && /[*?{]/.test(e))) groups.push(entries);
     }
   }
   const dir = posix.dirname(from);
-  return written
-    .filter((g) => !g.startsWith("!"))
-    .map((g) => g.replace(/\\/g, "/"))
-    .map((g) => (g.startsWith("/") ? g.slice(1) : posix.normalize(posix.join(dir, g))));
+  const resolveGlob = (g: string) => {
+    const p = slashes(g);
+    return p.startsWith("/") ? p.slice(1) : posix.normalize(posix.join(dir, p));
+  };
+  return groups.map((patterns) => ({
+    include: patterns.filter((g) => !g.startsWith("!")).map(resolveGlob),
+    exclude: patterns.filter((g) => g.startsWith("!")).map((g) => resolveGlob(g.slice(1))),
+  }));
 }
+
+function globLoads(globs: LoadingGlob[], path: string): boolean {
+  const match = (g: string) => minimatch(path, g, { dot: true });
+  return globs.some((group) => group.include.some(match) && !group.exclude.some(match));
+}
+
+/** Fenced code: up to three spaces in, three or more ``` or ~~~, closed by a fence as long, or the end. */
+const FENCE = /^ {0,3}((`|~)\2{2,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1\2*[ \t]*$|(?![\s\S]))/gm;
+/** Inline code: a run of backticks to the next run as long, within a paragraph (``a `b` c``). */
+const INLINE_CODE = /(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g;
 
 /**
  * The parts of a file that can load a stylesheet. An MDX page imports with
@@ -161,9 +208,9 @@ function loadingGlobs(content: string, from: string): string[] {
  */
 function loadingText(file: string, content: string): { refs: string; uses: string } {
   if (!/\.mdx$/i.test(file)) return { refs: content, uses: content };
-  const code = content.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, "");
+  const code = content.replace(FENCE, "");
   const refs = code.split("\n").filter((line) => /^\s*(import|export)\b/.test(line)).join("\n");
-  const uses = code.replace(/`[^`\n]*`/g, "");
+  const uses = code.replace(INLINE_CODE, "");
   return { refs, uses };
 }
 
@@ -213,9 +260,11 @@ export async function assessTokenReach(projectRoot: string, tokens: DesignToken[
     }
     const { refs, uses } = loadingText(file, content);
     const globs = loadingGlobs(refs, file);
+    // A glob's `!` exclusion names a file only to leave it out.
+    const named = refs.replace(EXCLUSION, "$1$1");
     for (const { path, re } of patterns) {
       if (path === file || referenced.has(path)) continue;
-      if (references(refs, file, path, re) || globs.some((g) => minimatch(path, g, { dot: true }))) referenced.add(path);
+      if (references(named, file, path, re) || globLoads(globs, path)) referenced.add(path);
     }
     // Every token file is linked or imported somewhere: nothing left to judge.
     if (referenced.size === patterns.length) return { unloaded: [] };

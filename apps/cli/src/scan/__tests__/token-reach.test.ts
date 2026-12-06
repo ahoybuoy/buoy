@@ -156,6 +156,61 @@ describe("token reach: what counts as loading a stylesheet (CodeRabbit on #51)",
       "src/main.ts": "const styles = import.meta.glob('./styles/*.css', { eager: true });\n",
     }, ["src/styles/tokens.css", "src/other/stray.css"])).toEqual(["src/other/stray.css"]);
   });
+
+  // CodeRabbit on #52.
+  it("reads a quoted path with spaces in it", async () => {
+    expect(await unloadedIn({
+      "src/styles/design system/tokens.css": ":root { --space-path: 6px; }",
+      "archive/tokens.css": ":root { --space-path: 9px; }",
+      "index.html": "<link rel=\"stylesheet\" href=\"src/styles/design system/tokens.css\">",
+    }, ["src/styles/design system/tokens.css", "archive/tokens.css"])).toEqual(["archive/tokens.css"]);
+  });
+
+  it("reads a Windows path written with JSON-escaped backslashes", async () => {
+    expect(await unloadedIn({
+      "src/Web/wwwroot/css/tokens.css": ":root { --json-path: #0a0a0a; }",
+      "archive/tokens.css": ":root { --json-path: #0b0b0b; }",
+      "src/Web/bundleconfig.json": "[{ \"outputFileName\": \"wwwroot/css/site.min.css\", \"inputFiles\": [\"wwwroot\\\\css\\\\tokens.css\"] }]",
+    }, ["src/Web/wwwroot/css/tokens.css", "archive/tokens.css"])).toEqual(["archive/tokens.css"]);
+  });
+
+  it("applies a glob's ! exclusions to the patterns they sit with", async () => {
+    expect(await unloadedIn({
+      "src/styles/tokens.css": ":root { --kept: 1px; }",
+      "src/styles/archive.css": ":root { --archived: 2px; }",
+      "src/main.ts": "import.meta.glob(['./styles/*.css', '!./styles/archive.css'], { eager: true });\n",
+      "src/Web/wwwroot/css/site.css": ":root { --site: 3px; }",
+      "src/Web/wwwroot/css/legacy.css": ":root { --legacy: 4px; }",
+      "src/Web/bundleconfig.json": "[{ \"outputFileName\": \"wwwroot/css/site.min.css\", \"inputFiles\": [\"wwwroot/css/*.css\", \"!wwwroot/css/legacy.css\"] }]",
+    }, ["src/styles/tokens.css", "src/styles/archive.css", "src/Web/wwwroot/css/site.css", "src/Web/wwwroot/css/legacy.css"]))
+      .toEqual(["src/styles/archive.css", "src/Web/wwwroot/css/legacy.css"]);
+  });
+
+  it("counts a stylesheet imported ?inline or ?url as loaded", async () => {
+    // Not a CodeRabbit fix: ?inline CSS goes into a shadow root
+    // (adoptedStyleSheets, Lit's unsafeCSS) and ?url into a <link>, so the
+    // tokens it defines apply there. A plain import of './x.css?inline'
+    // already counts; a glob is the same.
+    expect(await unloadedIn({
+      "src/styles/tokens.css": ":root { --inline-brand: #abcdef; }",
+      "src/main.ts": "const sheets = import.meta.glob('./styles/*.css', { query: '?inline', import: 'default' });\n",
+    }, ["src/styles/tokens.css"])).toEqual([]);
+  });
+
+  it("skips MDX code fences that are indented or longer than three marks", async () => {
+    expect(await unloadedIn({
+      "notes.css": ":root { --notes-fence: 3px; }",
+      "sample.css": ":root { --sample-fence: 4px; }",
+      "docs/guide.mdx": "# Guide\n\n1. Import the notes:\n\n   ```js\n   import '../notes.css'\n   ```\n\n````mdx\nimport '../sample.css'\n````\n",
+    }, ["notes.css", "sample.css"])).toEqual(["notes.css", "sample.css"]);
+  });
+
+  it("skips MDX inline code written with double backticks", async () => {
+    expect(await unloadedIn({
+      "notes.css": ":root { --notes-tick: 3px; }",
+      "docs/guide.mdx": "# Guide\n\nSet the gap with ``var(--notes-tick)`` or ``a `quoted` var(--notes-tick)``.\n",
+    }, ["notes.css"])).toEqual(["notes.css"]);
+  });
 });
 
 describe("a loaded token never takes on an unloaded file's theme (CodeRabbit on #51)", () => {
