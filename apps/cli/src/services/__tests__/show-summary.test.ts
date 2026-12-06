@@ -167,4 +167,27 @@ describe("show all on a terminal (Lambgoat)", () => {
     });
     expect(lines.find((l) => l.startsWith("New this week"))).toMatch(/^New this week: \d+ colors not in the last commit before 2026-11-28: #d77d00, /);
   });
+
+  it("leaves a commit made at midnight on that date out of the comparison", async () => {
+    // CodeRabbit on #52 (33eaf98): git's --before keeps a commit made exactly
+    // at the cut, and 00:00:00Z on the 28th is not "before 2026-11-28".
+    const root = mkdtempSync(join(tmpdir(), "buoy-show-week-midnight-"));
+    const git = (env: Record<string, string>, ...args: string[]) =>
+      execFileSync("git", args, { cwd: root, stdio: "ignore", env: { ...process.env, ...env } });
+    const at = (iso: string) => ({ GIT_AUTHOR_DATE: iso, GIT_COMMITTER_DATE: iso });
+    git({}, "init", "-q");
+    git({}, "config", "user.email", "t@example.com");
+    git({}, "config", "user.name", "t");
+    write(root, "src/Lambgoat.Web/Views/Home/Index.cshtml", INDEX_CSHTML);
+    git({}, "add", "-A");
+    git(at("2026-11-20T12:00:00Z"), "commit", "-q", "-m", "homepage");
+    write(root, "src/Lambgoat.Web/wwwroot/css/accent.css", ".accent { color: #d77d00; }\n");
+    git({}, "add", "-A");
+    git(at("2026-11-28T00:00:00Z"), "commit", "-q", "-m", "accent at midnight");
+    const drifts = await redesign(root);
+
+    const week = newColorsThisWeek(root, drifts, 7, new Date("2026-12-05T12:00:00Z"));
+    expect(week?.since).toBe("2026-11-28");
+    expect(week?.colors).toContain("#d77d00");
+  });
 });

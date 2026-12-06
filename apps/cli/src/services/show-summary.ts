@@ -162,7 +162,10 @@ export function newColorsThisWeek(
   const since = new Date(new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 10));
   let ref = "";
   try {
-    ref = execFileSync("git", ["rev-list", "-1", `--before=${since.toISOString()}`, "HEAD"], {
+    // --before keeps a commit made at the cut itself; one second earlier
+    // leaves a commit at 00:00:00 on that date out.
+    const cut = new Date(since.getTime() - 1000).toISOString();
+    ref = execFileSync("git", ["rev-list", "-1", `--before=${cut}`, "HEAD"], {
       cwd: projectRoot,
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "ignore"],
