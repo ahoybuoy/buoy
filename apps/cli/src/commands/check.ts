@@ -4,7 +4,7 @@ import { formatNotedLine, summarizeNoted } from "../services/intent-judge.js";
 import { Command } from "commander";
 import { existsSync, statSync } from "node:fs";
 import { minimatch } from "minimatch";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, extname, isAbsolute, relative, resolve } from "node:path";
 import { loadConfig, getConfigPath } from "../config/loader.js";
 import { buildAutoConfig } from "../config/auto-detect.js";
 import type { BuoyConfig } from "../config/schema.js";
@@ -19,6 +19,8 @@ import {
 import {
   classifyCheckInput,
   runSingleSourceOrRemoteCheck,
+  singleSourceReads,
+  SINGLE_SOURCE_TYPES,
 } from "../services/remote-check.js";
 import { askForConsent, sendFirstRunOnce, sendTelemetry } from '../telemetry/index.js';
 import { formatUpgradeHint } from "../utils/upgrade-hints.js";
@@ -238,7 +240,18 @@ export function routePathCheck(
   if (target && target.path !== "" && !options.staged) {
     const abs = resolve(target.root, target.path);
     const folder = existsSync(abs) && statSync(abs).isDirectory();
-    if (!folder && (singleSourceFlags || !projectScansFile(config, target.root, target.path))) return "single-source";
+    if (!folder) {
+      const projectReads = projectScansFile(config, target.root, target.path);
+      // An Angular component, a .js or a Razor view: the project scan reads
+      // it, the single-source check cannot, so the flags have nowhere to go.
+      if (singleSourceFlags && projectReads && !singleSourceReads(target.path)) {
+        const ext = extname(target.path).toLowerCase() || "extensionless";
+        throw new Error(
+          `${target.path} is a ${ext} file, which only the project scan reads, with the project's own tokens; --tokens and --strict-remote check one ${SINGLE_SOURCE_TYPES} file on its own. To check this file, drop --tokens and --strict-remote.`,
+        );
+      }
+      if (singleSourceFlags || !projectReads) return "single-source";
+    }
   }
   if (singleSourceFlags) {
     throw new Error("--tokens and --strict-remote apply to a single file or URL check; a project, folder or --staged check uses the project's own tokens and config");

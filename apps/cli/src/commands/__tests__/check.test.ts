@@ -184,6 +184,25 @@ describe("check command", () => {
       expect(routePathCheck(config, null, { staged: true })).toBe("project");
     });
 
+    it("says why --tokens cannot check a project file only the project scan reads", () => {
+      // CodeRabbit on #52: an Angular component (.ts) with --tokens went to
+      // the single-source check, which reads no .ts file, and failed with
+      // "Unsupported source type" although the project scan reads it.
+      const root = project();
+      mkdirSync(join(root, "src/app"), { recursive: true });
+      writeFileSync(join(root, "src/app/app.component.ts"), "@Component({ template: '<p></p>' }) export class AppComponent {}\n");
+      writeFileSync(join(root, "src/app/Card.tsx"), "export const Card = () => <div />;\n");
+      const config = { sources: { angular: { enabled: true, include: ["src/**/*.component.ts"] }, react: { enabled: true, include: ["src/**/*.tsx"] } } } as never;
+      const component = { root, path: "src/app/app.component.ts" };
+      expect(routePathCheck(config, component, {})).toBe("project");
+      expect(() => routePathCheck(config, component, { tokens: "external.css" })).toThrow(
+        /src\/app\/app\.component\.ts is a \.ts file, which only the project scan reads.*drop --tokens and --strict-remote/,
+      );
+      expect(() => routePathCheck(config, component, { strictRemote: true })).toThrow(/only the project scan reads/);
+      // A type the single-source check reads still takes it.
+      expect(routePathCheck(config, { root, path: "src/app/Card.tsx" }, { tokens: "external.css" })).toBe("single-source");
+    });
+
     it("matches a path and everything under it", () => {
       expect(inProjectPath("src/Lambgoat.Web/wwwroot/css/home-redesign.css", "src/Lambgoat.Web/wwwroot/css")).toBe(true);
       expect(inProjectPath("src/Lambgoat.Web/wwwroot/css/home-redesign.css", "src/Lambgoat.Web/wwwroot/css/home-redesign.css")).toBe(true);

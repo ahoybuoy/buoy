@@ -155,7 +155,7 @@ export async function runSingleSourceOrRemoteCheck(
     if (!inferred) {
       // Name the user's file, not the temp copy (src/remote-fixture.css).
       throw new Error(
-        `Unsupported source type for drift check: ${sourceNameRef} (checks .tsx, .jsx, .vue, .svelte, .astro, .html, .md, .mdx, .css and .scss files)`,
+        `Unsupported source type for drift check: ${sourceNameRef} (checks ${SINGLE_SOURCE_TYPES} files)`,
       );
     }
 
@@ -405,6 +405,14 @@ function inferSourceRelativePath(ext: string, fixture: FixtureManifest | null): 
   if ([".vue", ".svelte"].includes(ext)) return `src/remote-fixture${ext}`;
   if ([".html", ".mdx", ".md"].includes(ext)) return `templates/remote-fixture${ext}`;
   return `src/remote-fixture${ext || ".txt"}`;
+}
+
+/** The file types the single-source check reads, for messages. */
+export const SINGLE_SOURCE_TYPES = ".tsx, .jsx, .vue, .svelte, .astro, .html, .md, .mdx, .css and .scss";
+
+/** Can the single-source check read this file? Same rule as the check itself. */
+export function singleSourceReads(path: string): boolean {
+  return inferSourceConfig(`source${extname(path).toLowerCase()}`, null) !== null;
 }
 
 function inferSourceConfig(sourceRelPath: string, fixture: FixtureManifest | null): {
