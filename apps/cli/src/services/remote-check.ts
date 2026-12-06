@@ -125,7 +125,10 @@ export async function runSingleSourceOrRemoteCheck(
     const sourceNameRef = sourceAsset.resolvedUrl || sourceRef;
     // Staged with a lower-case extension, so every scanner's "**/*.css"-style
     // pattern matches it on Linux too.
-    const sourceExt = (extname(inferFilename(sourceNameRef, sourceAsset.contentType)) || inferExtensionFromContent(sourceAsset.content) || ".txt").toLowerCase();
+    const sourceExt = sourceExtension(
+      sourceAsset.localPath ? basename(sourceAsset.localPath) : inferFilename(sourceNameRef, sourceAsset.contentType),
+      () => sourceAsset.content,
+    );
     const sourceRelPath = inferSourceRelativePath(sourceExt, fixture);
     const sourceAbsPath = resolve(tempRoot, sourceRelPath);
     await mkdir(dirnameSafe(sourceAbsPath), { recursive: true });
@@ -410,9 +413,19 @@ function inferSourceRelativePath(ext: string, fixture: FixtureManifest | null): 
 /** The file types the single-source check reads, for messages. */
 export const SINGLE_SOURCE_TYPES = ".tsx, .jsx, .vue, .svelte, .astro, .html, .md, .mdx, .css and .scss";
 
+/**
+ * The extension the single-source check reads a source as, lower-cased: the
+ * file name's (a local name is taken whole, `a#b.tsx` included; a URL's is
+ * its path's), else what the content looks like. `content` is read only for
+ * a name with no extension.
+ */
+export function sourceExtension(name: string, content: () => Buffer): string {
+  return (extname(name) || inferExtensionFromContent(content()) || ".txt").toLowerCase();
+}
+
 /** Can the single-source check read this file? Same rule as the check itself. */
-export function singleSourceReads(path: string): boolean {
-  return inferSourceConfig(`source${extname(path).toLowerCase()}`, null) !== null;
+export function singleSourceReads(path: string, content: () => Buffer): boolean {
+  return inferSourceConfig(`source${sourceExtension(path, content)}`, null) !== null;
 }
 
 function inferSourceConfig(sourceRelPath: string, fixture: FixtureManifest | null): {

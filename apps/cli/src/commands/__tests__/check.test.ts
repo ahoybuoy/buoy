@@ -203,6 +203,21 @@ describe("check command", () => {
       expect(routePathCheck(config, { root, path: "src/app/Card.tsx" }, { tokens: "external.css" })).toBe("single-source");
     });
 
+    it("judges a file with no extension by its content, as the single-source check does", () => {
+      // CodeRabbit on #52 (33eaf98): an extensionless page holding HTML was
+      // refused by extension alone, though the check reads it as markup.
+      const root = project();
+      mkdirSync(join(root, "templates"), { recursive: true });
+      writeFileSync(join(root, "templates/page"), "<!doctype html>\n<html><body><p style=\"color: #123456\">Hi</p></body></html>\n");
+      writeFileSync(join(root, "templates/helper"), "import { x } from './x';\nexport default x;\n");
+      const config = { sources: { templates: { enabled: true, include: ["templates/*"], type: "html" } } } as never;
+      expect(routePathCheck(config, { root, path: "templates/page" }, { tokens: "external.css" })).toBe("single-source");
+      // Content the check cannot read still stops before routing.
+      expect(() => routePathCheck(config, { root, path: "templates/helper" }, { tokens: "external.css" })).toThrow(
+        /templates\/helper is a file with no extension, which only the project scan reads/,
+      );
+    });
+
     it("matches a path and everything under it", () => {
       expect(inProjectPath("src/Lambgoat.Web/wwwroot/css/home-redesign.css", "src/Lambgoat.Web/wwwroot/css")).toBe(true);
       expect(inProjectPath("src/Lambgoat.Web/wwwroot/css/home-redesign.css", "src/Lambgoat.Web/wwwroot/css/home-redesign.css")).toBe(true);

@@ -2,7 +2,7 @@
 import { stagedChangedLines } from "../services/changed-lines.js";
 import { formatNotedLine, summarizeNoted } from "../services/intent-judge.js";
 import { Command } from "commander";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { minimatch } from "minimatch";
 import { dirname, extname, isAbsolute, relative, resolve } from "node:path";
 import { loadConfig, getConfigPath } from "../config/loader.js";
@@ -244,10 +244,11 @@ export function routePathCheck(
       const projectReads = projectScansFile(config, target.root, target.path);
       // An Angular component, a .js or a Razor view: the project scan reads
       // it, the single-source check cannot, so the flags have nowhere to go.
-      if (singleSourceFlags && projectReads && !singleSourceReads(target.path)) {
-        const ext = extname(target.path).toLowerCase() || "extensionless";
+      // An extensionless file is judged by its content, as the check would.
+      if (singleSourceFlags && projectReads && !singleSourceReads(target.path, () => readFileSync(abs))) {
+        const ext = extname(target.path).toLowerCase();
         throw new Error(
-          `${target.path} is a ${ext} file, which only the project scan reads, with the project's own tokens; --tokens and --strict-remote check one ${SINGLE_SOURCE_TYPES} file on its own. To check this file, drop --tokens and --strict-remote.`,
+          `${target.path} is ${ext ? `a ${ext} file` : "a file with no extension"}, which only the project scan reads, with the project's own tokens; --tokens and --strict-remote check one ${SINGLE_SOURCE_TYPES} file on its own. To check this file, drop --tokens and --strict-remote.`,
         );
       }
       if (singleSourceFlags || !projectReads) return "single-source";
