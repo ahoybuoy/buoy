@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatAgent, formatDriftTree } from '../formatters.js';
+import { formatAgent, formatDriftList, formatDriftTree } from '../formatters.js';
 import type { DriftSignal } from '@buoy-design/core';
 
 function makeDrift(overrides: Partial<DriftSignal> & { location?: string } = {}): DriftSignal {
@@ -83,5 +83,35 @@ describe('formatAgent vocabulary kind', () => {
     ]);
     expect(output).toContain('Harmonize this spacing to the scale');
     expect(output).not.toContain('Harmonize this color to the token');
+  });
+});
+
+// CodeRabbit on #46: with no token suggestions, the generic advice read the
+// whole message, so a component's name could pick colour or spacing advice.
+describe('generic advice without token suggestions ignores component names', () => {
+  const sizeOnColorPicker = () => makeDrift({ message: 'Component "colorPicker" has 1 hardcoded size value: 17px', details: {} });
+  const colorOnSpacingCard = () => makeDrift({ message: 'Component "SpacingCard" has 1 hardcoded color: #fff', details: {} });
+
+  it('formatAgent gives size advice for a size value on colorPicker', () => {
+    const output = formatAgent([sizeOnColorPicker()]);
+    expect(output).toContain('Harmonize this size to the scale');
+    expect(output).not.toContain('Harmonize this color');
+  });
+
+  it('formatAgent gives colour advice for a colour on SpacingCard', () => {
+    const output = formatAgent([colorOnSpacingCard()]);
+    expect(output).toContain('Harmonize this color to a token in the system (e.g. #fff');
+    expect(output).not.toContain('Harmonize this spacing');
+  });
+
+  it('formatDriftList gives size advice for a size value on colorPicker', () => {
+    const output = formatDriftList([sizeOnColorPicker()]);
+    expect(output).toContain('Harmonize hardcoded sizes to the spacing or type scale');
+    expect(output).not.toContain('Harmonize hardcoded colors');
+  });
+
+  it('formatDriftList still gives colour advice for an ordinary colour', () => {
+    const output = formatDriftList([colorOnSpacingCard()]);
+    expect(output).toContain('Harmonize hardcoded colors to tokens in the system');
   });
 });

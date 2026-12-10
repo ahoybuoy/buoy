@@ -292,6 +292,14 @@ export function formatDriftList(drifts: DriftSignal[]): string {
   return lines.join('\n');
 }
 
+/**
+ * A drift message without its quoted names, for choosing generic advice: a
+ * size value on `Component "colorPicker"` is not a colour.
+ */
+function messageWithoutNames(message: string): string {
+  return message.replace(/"[^"]*"/g, '');
+}
+
 // Get specific action items for a drift signal
 function getActionItems(drift: DriftSignal): string[] {
   const actions: string[] = [];
@@ -304,7 +312,7 @@ function getActionItems(drift: DriftSignal): string[] {
         for (const suggestion of tokenSuggs) {
           actions.push(formatVocabularyFixFromAnnotation(suggestion, kind));
         }
-      } else if (drift.message.includes('color')) {
+      } else if (messageWithoutNames(drift.message).includes('color')) {
         actions.push('Harmonize hardcoded colors to tokens in the system');
         actions.push('Example: Harmonize this color to the token: #3b82f6 → var(--color-primary)');
         actions.push('If no token exists, add it to your design system first');
@@ -506,16 +514,16 @@ export function formatAgent(drifts: DriftSignal[]): string {
         const kind = inferVocabularyKind({ type: drift.type, message: drift.message });
         if (tokenSuggs?.length) {
           fix = tokenSuggs.map((s) => formatVocabularyFixFromAnnotation(s, kind)).join('; ');
-        } else if (drift.message.includes('color')) {
+        } else if (messageWithoutNames(drift.message).includes('color')) {
           const match = drift.message.match(/#[0-9a-fA-F]{3,8}/);
           if (match) {
             fix = `Harmonize this color to a token in the system (e.g. ${match[0]} → bg-muted or text-primary)`;
           } else {
             fix = 'Harmonize this color to a token in the system';
           }
-        } else if (drift.message.includes('spacing')) {
+        } else if (messageWithoutNames(drift.message).includes('spacing')) {
           fix = 'Harmonize this spacing to the scale (e.g. p-4, gap-2)';
-        } else if (drift.message.includes('size')) {
+        } else if (messageWithoutNames(drift.message).includes('size')) {
           fix = 'Harmonize this size to the scale (e.g. w-full, h-10)';
         } else {
           fix = 'Harmonize this value to a token in the system';
