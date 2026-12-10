@@ -12,6 +12,7 @@ import {
   extractStyles,
   extractCssFileStyles,
   classValue,
+  templateTypeForFile,
   type TemplateType,
 } from "@buoy-design/scanners";
 import {
@@ -51,7 +52,8 @@ export async function findStyleSources(cwd: string, config: BuoyConfig): Promise
   if (sources.templates?.enabled) {
     for (const pattern of sources.templates.include || []) {
       const files = (await glob(pattern, { cwd, ignore: sources.templates.exclude || [], absolute: true })).sort();
-      for (const file of files) filesToScan.push({ path: file, type: sources.templates.type as TemplateType });
+      // A repo can hold two template languages (Astro and Razor): each file by its own extension.
+      for (const file of files) filesToScan.push({ path: file, type: templateTypeForFile(file, sources.templates.type) as TemplateType });
     }
   }
 

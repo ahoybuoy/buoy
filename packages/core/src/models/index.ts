@@ -15,6 +15,7 @@ export {
   ComponentMetadataSchema,
   createComponentId,
   normalizeComponentName,
+  locationLine,
 } from './component.js';
 
 export type {
@@ -57,6 +58,8 @@ export {
   fixedValueTokens,
   isDesignValueLiteral,
   designValueTokens,
+  tokenValueKey,
+  canonicalColor,
 } from './token.js';
 
 export type {

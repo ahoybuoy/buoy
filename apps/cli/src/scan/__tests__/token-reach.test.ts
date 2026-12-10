@@ -115,3 +115,141 @@ describe("token files nothing loads", () => {
 function configNaming(files: string[], extra: { discovered?: boolean } = {}): BuoyConfig {
   return { project: { name: "t" }, sources: { tokens: { enabled: true, files, canonical: [], ...extra } }, drift: {}, system: {}, health: {}, claude: {}, output: {}, experimental: {} } as unknown as BuoyConfig;
 }
+
+describe("token reach: what counts as loading a stylesheet (CodeRabbit on #51)", () => {
+  async function unloadedIn(files: Record<string, string>, tokenFiles: string[]): Promise<string[]> {
+    const root = project(files);
+    // Judged on every token scanned, as the scan judges them.
+    const { unloadedTokenFiles } = await new ScanOrchestrator(configNaming(tokenFiles), root).scanTokens();
+    return (unloadedTokenFiles ?? []).map((f) => f.path);
+  }
+
+  it("reads an MDX page's imports, not its prose", async () => {
+    expect(await unloadedIn({
+      "src/styles/tokens.css": ":root { --brand-mdx: #123456; }",
+      "src/pages/index.mdx": "import '../styles/tokens.css'\n\n# Home\n",
+      "docs/notes.css": ":root { --notes-only: 3px; }",
+      "docs/guide.mdx": "# Guide\n\nEdit notes.css to change the gap, e.g. `var(--notes-only)`.\n\n```css\n@import 'notes.css';\n```\n",
+    }, ["src/styles/tokens.css", "docs/notes.css"])).toEqual(["docs/notes.css"]);
+  });
+
+  it("tells two stylesheets with the same file name apart", async () => {
+    expect(await unloadedIn({
+      "src/live/tokens.css": ":root { --radius-sm: 4px; }",
+      "archive/tokens.css": ":root { --radius-sm: 8px; }",
+      "index.html": "<link rel=\"stylesheet\" href=\"src/live/tokens.css\">",
+    }, ["src/live/tokens.css", "archive/tokens.css"])).toEqual(["archive/tokens.css"]);
+  });
+
+  it("does not take a file too big to read as proof nothing loads a stylesheet", async () => {
+    // An index.html past the 1 MB read limit linked tokens.css; the link was
+    // skipped and tokens.css called unloaded.
+    const big = `<link rel="stylesheet" href="tokens.css">\n${"<p>filler</p>\n".repeat(90_000)}`;
+    expect(big.length).toBeGreaterThan(1_000_000);
+    expect(await unloadedIn({ "tokens.css": ":root { --gap-big: 5px; }", "index.html": big }, ["tokens.css"])).toEqual([]);
+  });
+
+  it("follows an import.meta.glob of stylesheets", async () => {
+    expect(await unloadedIn({
+      "src/styles/tokens.css": ":root { --glob-brand: #abcdef; }",
+      "src/other/stray.css": ":root { --stray: 1px; }",
+      "src/main.ts": "const styles = import.meta.glob('./styles/*.css', { eager: true });\n",
+    }, ["src/styles/tokens.css", "src/other/stray.css"])).toEqual(["src/other/stray.css"]);
+  });
+
+  // CodeRabbit on #52.
+  it("reads a quoted path with spaces in it", async () => {
+    expect(await unloadedIn({
+      "src/styles/design system/tokens.css": ":root { --space-path: 6px; }",
+      "archive/tokens.css": ":root { --space-path: 9px; }",
+      "index.html": "<link rel=\"stylesheet\" href=\"src/styles/design system/tokens.css\">",
+    }, ["src/styles/design system/tokens.css", "archive/tokens.css"])).toEqual(["archive/tokens.css"]);
+  });
+
+  it("reads a Windows path written with JSON-escaped backslashes", async () => {
+    expect(await unloadedIn({
+      "src/Web/wwwroot/css/tokens.css": ":root { --json-path: #0a0a0a; }",
+      "archive/tokens.css": ":root { --json-path: #0b0b0b; }",
+      "src/Web/bundleconfig.json": "[{ \"outputFileName\": \"wwwroot/css/site.min.css\", \"inputFiles\": [\"wwwroot\\\\css\\\\tokens.css\"] }]",
+    }, ["src/Web/wwwroot/css/tokens.css", "archive/tokens.css"])).toEqual(["archive/tokens.css"]);
+  });
+
+  it("applies a glob's ! exclusions to the patterns they sit with", async () => {
+    expect(await unloadedIn({
+      "src/styles/tokens.css": ":root { --kept: 1px; }",
+      "src/styles/archive.css": ":root { --archived: 2px; }",
+      "src/main.ts": "import.meta.glob(['./styles/*.css', '!./styles/archive.css'], { eager: true });\n",
+      "src/Web/wwwroot/css/site.css": ":root { --site: 3px; }",
+      "src/Web/wwwroot/css/legacy.css": ":root { --legacy: 4px; }",
+      "src/Web/bundleconfig.json": "[{ \"outputFileName\": \"wwwroot/css/site.min.css\", \"inputFiles\": [\"wwwroot/css/*.css\", \"!wwwroot/css/legacy.css\"] }]",
+    }, ["src/styles/tokens.css", "src/styles/archive.css", "src/Web/wwwroot/css/site.css", "src/Web/wwwroot/css/legacy.css"]))
+      .toEqual(["src/styles/archive.css", "src/Web/wwwroot/css/legacy.css"]);
+  });
+
+  it("counts a stylesheet imported ?inline or ?url as loaded", async () => {
+    // Not a CodeRabbit fix: ?inline CSS goes into a shadow root
+    // (adoptedStyleSheets, Lit's unsafeCSS) and ?url into a <link>, so the
+    // tokens it defines apply there. A plain import of './x.css?inline'
+    // already counts; a glob is the same.
+    expect(await unloadedIn({
+      "src/styles/tokens.css": ":root { --inline-brand: #abcdef; }",
+      "src/main.ts": "const sheets = import.meta.glob('./styles/*.css', { query: '?inline', import: 'default' });\n",
+    }, ["src/styles/tokens.css"])).toEqual([]);
+  });
+
+  it("skips MDX code fences that are indented or longer than three marks", async () => {
+    expect(await unloadedIn({
+      "notes.css": ":root { --notes-fence: 3px; }",
+      "sample.css": ":root { --sample-fence: 4px; }",
+      "docs/guide.mdx": "# Guide\n\n1. Import the notes:\n\n   ```js\n   import '../notes.css'\n   ```\n\n````mdx\nimport '../sample.css'\n````\n",
+    }, ["notes.css", "sample.css"])).toEqual(["notes.css", "sample.css"]);
+  });
+
+  // CodeRabbit on #52's fixes (33eaf98).
+  it("ends inline code at a blank line written with CRLF", async () => {
+    expect(await unloadedIn({
+      "gap.css": ":root { --gap-crlf: 3px; }",
+      "docs/guide.mdx": "# Guide\r\n\r\nA stray ` here.\r\n\r\nSet the gap with var(--gap-crlf).\r\n\r\nAnother stray ` there.\r\n",
+    }, ["gap.css"])).toEqual([]);
+  });
+
+  it("keeps MDX ESM and JSX expressions, template literals included", async () => {
+    expect(await unloadedIn({
+      "gap.css": ":root { --gap-esm: 3px; }",
+      "pad.css": ":root { --pad-jsx: 4px; }",
+      "docs/card.mdx": "export const css = `\n.card { padding: var(--gap-esm); }\n`;\n\n<style>{css}</style>\n\n<div style={{ padding: `var(--pad-jsx)` }} />\n",
+    }, ["gap.css", "pad.css"])).toEqual([]);
+  });
+
+  it("reads a link to a file whose name starts with !", async () => {
+    expect(await unloadedIn({
+      "styles/!tokens.css": ":root { --bang-name: 5px; }",
+      "styles/index.html": "<link rel=\"stylesheet\" href=\"!tokens.css\">",
+    }, ["styles/!tokens.css"])).toEqual([]);
+  });
+
+  it("skips MDX inline code written with double backticks", async () => {
+    expect(await unloadedIn({
+      "notes.css": ":root { --notes-tick: 3px; }",
+      "docs/guide.mdx": "# Guide\n\nSet the gap with ``var(--notes-tick)`` or ``a `quoted` var(--notes-tick)``.\n",
+    }, ["notes.css"])).toEqual(["notes.css"]);
+  });
+});
+
+describe("a loaded token never takes on an unloaded file's theme (CodeRabbit on #51)", () => {
+  it("keeps the loaded file's fixed value as the fix, whichever file was scanned first", async () => {
+    // design-tokens.css sorts first and gives --surface a dark-mode value. The
+    // scanner folded tokens.css's plain white into that record, so the loaded
+    // token looked like it varied and `background: #fff` lost its token.
+    const root = project({
+      "src/Web/design-tokens.css": ":root { --surface: #fff; }\n.dark-mode { --surface: #1e1e1f; }\n",
+      "src/Web/wwwroot/css/tokens.css": ":root { --surface: #fff; }\n",
+      "src/Web/Views/Shared/_Layout.cshtml": "<link rel=\"stylesheet\" href=\"~/css/tokens.css\" />\n",
+    });
+    const config = configNaming(["src/Web/design-tokens.css", "src/Web/wwwroot/css/tokens.css"]);
+    const { tokens, unloadedTokenFiles } = await new ScanOrchestrator(config, root).scanTokens();
+    expect(unloadedTokenFiles?.map((f) => f.path)).toEqual(["src/Web/design-tokens.css"]);
+    const issues = issuesFromSignals(extractFileSignals(".card { background: #fff; }\n", "src/Web/wwwroot/css/card.css"), tokens);
+    expect(issues.find((i) => i.current === "#fff")?.suggested).toBe("var(--surface)");
+  });
+});

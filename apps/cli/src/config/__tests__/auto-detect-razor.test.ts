@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { buildAutoConfig } from "../auto-detect.js";
+import { ScanOrchestrator } from "../../scan/orchestrator.js";
 
 function project(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), "buoy-razor-"));
@@ -46,5 +47,24 @@ describe("zero-config on an ASP.NET Core site (Lambgoat)", () => {
     const { config, detected } = await buildAutoConfig(root);
     expect(detected.some((d) => d.scanner === "razor")).toBe(false);
     expect(config.sources.templates).toBeUndefined();
+  });
+
+  it("keeps Astro components when the same repo has Razor views", async () => {
+    // CodeRabbit on #51: the razor case replaced the astro templates source,
+    // so .astro files went unscanned in a repo with both.
+    const root = project({
+      ...files,
+      "package.json": JSON.stringify({ name: "site", dependencies: { astro: "^4.0.0" } }),
+      "src/components/Card.astro": "---\ninterface Props { title: string }\n---\n<div class=\"card\">{Astro.props.title}</div>\n",
+    });
+    const { config, detected } = await buildAutoConfig(root);
+    expect(detected.map((d) => d.scanner)).toEqual(expect.arrayContaining(["astro", "razor"]));
+    expect(config.sources.templates?.include).toEqual(expect.arrayContaining(["**/*.cshtml", "src/**/*.astro"]));
+
+    const { components } = await new ScanOrchestrator(config, root).scan({ sources: ["templates"] });
+    const card = components.find((c) => c.name === "Card");
+    expect(card?.source).toMatchObject({ type: "astro", path: "src/components/Card.astro" });
+    expect(card?.props.map((p) => p.name)).toEqual(["title"]);
+    expect(components.filter((c) => (c.source as { path: string }).path.endsWith(".cshtml")).every((c) => c.source.type === "razor")).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Component, DesignToken } from "@buoy-design/core";
 import { buildFileContext, categoriesIn, tokenNeedles } from "../file-context.js";
 import { createBuoyMcpServer } from "../server.js";
+import { ScanOrchestrator } from "../../scan/orchestrator.js";
 
 const color = (name: string, hex: string) =>
   ({ name, category: "color", value: { type: "color", hex }, source: { type: "css", path: "src/tokens.css" } }) as unknown as DesignToken;
@@ -128,5 +129,26 @@ describe("MCP server: slim tokens and context_for_file", () => {
     expect(ctx.teamDecisions.sources[0]).toBe(".buoy.yaml");
     const outside = await call("context_for_file", { file: "../elsewhere.tsx" });
     expect(outside.error).toMatch(/outside the repository/);
+  }, 60_000);
+
+  it("answers from one scan, even when the scan cache expires mid-answer", async () => {
+    // CodeRabbit on #51: context_for_file took tokens from one getScan() and
+    // the unloaded-file warning from a second, which could be a newer scan.
+    const dir = repo();
+    const call = await connect(dir);
+    const scans = vi.spyOn(ScanOrchestrator.prototype, "scan");
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 31_000));
+    try {
+      await call("context_for_file", { file: "src/components/Card.tsx" });
+      expect(scans).toHaveBeenCalledTimes(1);
+      await call("list_design_tokens");
+      expect(scans).toHaveBeenCalledTimes(2);
+      await call("list_design_tokens", { category: "color" });
+      expect(scans).toHaveBeenCalledTimes(3);
+    } finally {
+      clock.mockRestore();
+      scans.mockRestore();
+    }
   }, 60_000);
 });

@@ -257,6 +257,27 @@ function expandPatterns(
  * Build a config automatically from detected frameworks.
  * Used when no .buoy.yaml exists - zero-config mode.
  */
+type TemplateSourceConfig = NonNullable<BuoyConfig['sources']['templates']>;
+
+/**
+ * Turn on the template scanner for one more template language. The config
+ * holds one templates source; a second language (Razor views next to Astro
+ * pages) adds its globs to it instead of replacing it, and the scanner parses
+ * each file by its extension (templateTypeForFile).
+ */
+function addTemplateSource(config: BuoyConfig, source: TemplateSourceConfig): void {
+  const existing = config.sources.templates;
+  if (!existing) {
+    config.sources.templates = source;
+    return;
+  }
+  config.sources.templates = {
+    ...existing,
+    include: [...new Set([...existing.include, ...source.include])],
+    exclude: [...new Set([...(existing.exclude ?? []), ...(source.exclude ?? [])])],
+  };
+}
+
 export async function buildAutoConfig(projectRoot: string = process.cwd()): Promise<{
   config: BuoyConfig;
   detected: DetectedFramework[];
@@ -402,24 +423,24 @@ export async function buildAutoConfig(projectRoot: string = process.cwd()): Prom
 
       case 'razor': {
         // ASP.NET Core Razor views and partials (Views/, Pages/, Areas/).
-        config.sources.templates = {
+        addTemplateSource(config, {
           enabled: true,
           include: ['**/*.cshtml'],
           exclude: ['**/node_modules/**', '**/bin/**', '**/obj/**'],
           type: 'razor',
-        };
+        });
         break;
       }
 
       case 'astro': {
         // Astro components use .astro files
         const baseInclude = ['src/**/*.astro', 'components/**/*.astro'];
-        config.sources.templates = {
+        addTemplateSource(config, {
           enabled: true,
           include: expandPatterns(baseInclude, monorepo, nestedFrontend),
           exclude: ['**/node_modules/**', '**/dist/**'],
           type: 'astro',
-        };
+        });
         break;
       }
     }

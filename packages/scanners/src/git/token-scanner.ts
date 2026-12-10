@@ -15,10 +15,41 @@ import type {
   CssTokenSource,
   TypeScriptTokenSource,
 } from "@buoy-design/core";
-import { createTokenId, isDesignValueLiteral, isVendoredPath } from "@buoy-design/core";
+import { createTokenId, isDesignValueLiteral, isVendoredPath, tokenValueKey } from "@buoy-design/core";
 import { glob } from "glob";
 import { readFile } from "fs/promises";
 import { relative, extname } from "path";
+
+/**
+ * The same CSS custom property or Sass variable with the same values in
+ * several stylesheets (a stylesheet and its bundle, a theme copied into two
+ * apps) is one token, not two. Only stylesheet names are global; JSON and
+ * TypeScript token names are scoped to their file or type. Folded only once
+ * each file's declarations are merged, and only when every value matches,
+ * alternates included: a file whose --surface turns black in dark mode is
+ * not the plain white one, and neither takes the other's values.
+ */
+function foldStylesheetTwins(tokens: DesignToken[]): DesignToken[] {
+  const kept: DesignToken[] = [];
+  const byValues = new Map<string, DesignToken>();
+  for (const token of tokens) {
+    if (token.source.type !== "css" && token.source.type !== "scss") {
+      kept.push(token);
+      continue;
+    }
+    const values = [...new Set([token.value, ...(token.metadata.alternateValues ?? [])].map(tokenValueKey))].sort();
+    const key = JSON.stringify([token.category, token.name, values]);
+    const twin = byValues.get(key);
+    if (!twin) {
+      byValues.set(key, token);
+      kept.push(token);
+      continue;
+    }
+    const paths = [token.source.path, ...(token.metadata.alsoDefinedIn ?? [])];
+    twin.metadata = { ...twin.metadata, alsoDefinedIn: [...(twin.metadata.alsoDefinedIn ?? []), ...paths] };
+  }
+  return kept;
+}
 
 export interface TokenScannerConfig extends ScannerConfig {
   files?: string[];
@@ -29,11 +60,6 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
   async scan(): Promise<ScanResult<DesignToken>> {
     const startTime = Date.now();
     const tokenMap = new Map<string, DesignToken>(); // Dedupe by ID
-    // The same CSS custom property or Sass variable with the same value in
-    // several stylesheets (a stylesheet and its bundle, a theme copied into
-    // two apps) is one token, not two. Only stylesheet names are global;
-    // JSON and TypeScript token names are scoped to their file or type.
-    const byNameAndValue = new Map<string, DesignToken>();
     const errors: ScanError[] = [];
     const scannedFiles = new Set<string>();
     const cache = this.config.cache;
@@ -43,24 +69,16 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
     // Helper to add tokens with deduplication
     // The first declaration wins; a later one with a different value (a dark
     // theme block, a media query) is kept as an alternate value on the token.
+    // #fff after #ffffff is the same value, not an alternate.
     const addTokens = (newTokens: DesignToken[]) => {
       for (const token of newTokens) {
         const existing = tokenMap.get(token.id);
         if (!existing) {
-          const global = token.source.type === "css" || token.source.type === "scss";
-          const key = `${token.category}\u0000${token.name}\u0000${JSON.stringify(token.value)}`;
-          const twin = global ? byNameAndValue.get(key) : undefined;
-          const path = "path" in token.source ? token.source.path : undefined;
-          if (twin) {
-            if (path) twin.metadata = { ...twin.metadata, alsoDefinedIn: [...(twin.metadata.alsoDefinedIn ?? []), path] };
-            continue;
-          }
-          if (global) byNameAndValue.set(key, token);
           tokenMap.set(token.id, token);
           continue;
         }
-        const seen = [existing.value, ...(existing.metadata.alternateValues ?? [])].map((v) => JSON.stringify(v));
-        if (!seen.includes(JSON.stringify(token.value))) {
+        const seen = [existing.value, ...(existing.metadata.alternateValues ?? [])].map(tokenValueKey);
+        if (!seen.includes(tokenValueKey(token.value))) {
           existing.metadata = { ...existing.metadata, alternateValues: [...(existing.metadata.alternateValues ?? []), token.value] };
         }
       }
@@ -202,7 +220,7 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
       }
     }
 
-    const tokens = Array.from(tokenMap.values());
+    const tokens = foldStylesheetTwins(Array.from(tokenMap.values()));
     const stats: ScanStats = {
       filesScanned: scannedFiles.size,
       itemsFound: tokens.length,

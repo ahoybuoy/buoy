@@ -14,6 +14,7 @@ import { DriftAnalysisService } from "../services/drift-analysis.js";
 import { filterScannableFiles } from "../commands/check.js";
 import { applyFileIgnoreRules, checkFiles } from "./file-check.js";
 import type { DesignToken, DriftSignal } from "@buoy-design/core";
+import { canonicalColor } from "@buoy-design/core";
 
 export interface ProjectContext {
   config: BuoyConfig;
@@ -79,8 +80,8 @@ export function summarizeToken(token: DesignToken): TokenSummary {
 /** Normalise a CSS-ish value so `#FFF`, `#ffffff` and ` 8px ` compare equal. */
 export function normalizeValue(value: string): string {
   let v = value.trim().toLowerCase().replace(/\s+/g, " ");
-  const shortHex = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/.exec(v);
-  if (shortHex) v = `#${shortHex[1]}${shortHex[1]}${shortHex[2]}${shortHex[2]}${shortHex[3]}${shortHex[3]}`;
+  // Colours compare the way token values do: #FFFF and #ffffffff are #ffffff.
+  if (/^#[0-9a-f]+$/.test(v) || /^(rgba?|hsla?)\(/.test(v)) return canonicalColor(v);
   v = v.replace(/(\d)\.0+(px|rem|em|%)?$/, "$1$2").replace(/^0(px|rem|em)$/, "0");
   return v;
 }

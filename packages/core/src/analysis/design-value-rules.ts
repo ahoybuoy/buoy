@@ -37,8 +37,10 @@ const VENDOR_PATH = /(^|\/)(vendors?|third[_-]?party|thirdparty|bower_components
 const MINIFIED_PATH = /\.min\.(css|js|mjs)$/i;
 
 /**
- * A vendored library or a minified build artifact. Token extraction, drift
- * and agent context skip these unless a config names the file.
+ * A vendored library or a minified build artifact. Token extraction skips
+ * these unless a config names the file (so agent context lists a named
+ * file's tokens). Drift always skips them: classifyFileContext calls them
+ * third-party, whatever the config says.
  */
 export function isVendoredPath(path: string): boolean {
   const p = path.replace(/\\/g, "/");

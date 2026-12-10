@@ -2,9 +2,12 @@
 import { describe, it, expect } from 'vitest';
 import {
   isDesignValueLiteral,
+  canonicalColor,
   createTokenId,
+  fixedValueTokens,
   normalizeTokenName,
   tokensMatch,
+  type DesignToken,
   type TokenSource,
   type ColorValue,
   type SpacingValue,
@@ -235,5 +238,47 @@ describe('isDesignValueLiteral', () => {
     for (const literal of ['red', 'solid red', 'red blue', 'primary 1px']) {
       expect(isDesignValueLiteral(literal), literal).toBe(false);
     }
+  });
+});
+
+describe('fixedValueTokens (CodeRabbit on #51)', () => {
+  const colour = (name: string, hex: string, alternates: string[] = []): DesignToken => ({
+    id: `css:tokens.css:${name}:${hex}`, name, category: 'color',
+    value: { type: 'color', hex },
+    source: { type: 'css', path: 'tokens.css' },
+    aliases: [], usedBy: [],
+    metadata: alternates.length ? { alternateValues: alternates.map((h) => ({ type: 'color', hex: h })) } : {},
+    scannedAt: new Date(),
+  });
+
+  it('treats one colour spelled two ways as one fixed value', () => {
+    // --color-text: #ffffff, then --color-text: #fff: the same white, not a theme.
+    expect(fixedValueTokens([colour('--color-text', '#ffffff', ['#fff'])])).toHaveLength(1);
+    expect(fixedValueTokens([colour('--color-text', '#FFF'), colour('--color-text', '#ffffffff')])).toHaveLength(2);
+  });
+
+  it('still drops a token whose colour or alpha really changes', () => {
+    expect(fixedValueTokens([colour('--color-text', '#ffffff', ['#000'])])).toEqual([]);
+    expect(fixedValueTokens([colour('--color-text', '#ffffff', ['#ffffff80'])])).toEqual([]);
+  });
+
+  it('keeps the digits of a colour function apart', () => {
+    // CodeRabbit on #52: every space was stripped, so rgb(1 23 4) and
+    // rgb(12 3 4) were one key, and a real theme change read as one value.
+    expect(fixedValueTokens([colour('--color-text', 'rgb(1 23 4)', ['rgb(12 3 4)'])])).toEqual([]);
+    expect(fixedValueTokens([colour('--color-text', 'rgba(0, 0, 0, .5)', ['rgba( 0,0,0, .5 )'])])).toHaveLength(1);
+  });
+});
+
+describe('canonicalColor', () => {
+  it('spells a colour one way and keeps different colours apart', () => {
+    expect(canonicalColor('#FFF')).toBe('#ffffff');
+    expect(canonicalColor('#ffff')).toBe('#ffffff');
+    expect(canonicalColor('#ffffffff')).toBe('#ffffff');
+    expect(canonicalColor('#ffffff80')).toBe('#ffffff80');
+    expect(canonicalColor(' RGBA( 0, 0, 0, .5 ) ')).toBe('rgba(0,0,0,.5)');
+    expect(canonicalColor('rgb(1 23 4)')).toBe('rgb(1 23 4)');
+    expect(canonicalColor('rgb(12 3 4)')).toBe('rgb(12 3 4)');
+    expect(canonicalColor('hsl(210  40%   50% / .5)')).toBe('hsl(210 40% 50%/.5)');
   });
 });
