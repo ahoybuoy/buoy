@@ -8,7 +8,7 @@ import { ScanCache } from "@buoy-design/scanners";
 import { saveRescueManifest } from "../../rescue/store.js";
 import type { RescueManifest } from "../../rescue/types.js";
 import { saveHistory } from "../scan-history.js";
-import { saveIgnoreList } from "../../commands/ignore.js";
+import { ignoreListTip, saveIgnoreList } from "../../commands/ignore.js";
 
 function repo(): { root: string; status: () => string } {
   const root = mkdtempSync(join(tmpdir(), "buoy-dir-"));
@@ -59,5 +59,26 @@ describe(".buoy/ working directory", () => {
     writeFileSync(join(root, ".buoy/.gitignore"), "*\n");
     ensureBuoyDirSync(root);
     expect(readFileSync(join(root, ".buoy/.gitignore"), "utf-8")).toBe("*\n");
+  });
+});
+
+describe("the ignore-list tip says what git ignores", () => {
+  // CodeRabbit on #51: a team's own .buoy/.gitignore is kept as it is, so
+  // "Buoy's caches are already git-ignored" can be false.
+  it("names the cache files a team's .buoy/.gitignore leaves out", () => {
+    const { root } = repo();
+    mkdirSync(join(root, ".buoy"), { recursive: true });
+    writeFileSync(join(root, ".buoy/.gitignore"), "# ours\nhooks-local/\n");
+    const tip = ignoreListTip(root);
+    expect(tip).toMatch(/does not cover scan-cache\.json, history\.json, sync-queue\.json, graph\.json, rescue\//);
+    expect(tip).not.toMatch(/are git-ignored/);
+  });
+
+  it("says the caches are ignored when Buoy wrote the file, and nothing about git outside a repository", () => {
+    const { root } = repo();
+    ensureBuoyDirSync(root);
+    expect(ignoreListTip(root)).toMatch(/caches in \.buoy\/ are git-ignored/);
+    const plain = mkdtempSync(join(tmpdir(), "buoy-nogit-"));
+    expect(ignoreListTip(plain)).toBe("Tip: commit .buoy/ignore.json to share it with your team.");
   });
 });

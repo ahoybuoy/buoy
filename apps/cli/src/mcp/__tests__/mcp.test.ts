@@ -35,6 +35,16 @@ describe("value matching", () => {
     expect(findTokensByValue(tokens, "4px", "spacing")).toEqual([]);
   });
 
+  it("reads a colour the way token keys do: 4 and 8 hex digits, opaque alpha", () => {
+    // CodeRabbit on #52: only #fff was expanded, so #FFFF and #ffffffff
+    // found no token although tokenValueKey calls them #ffffff.
+    expect(findTokensByValue(tokens, "#FFFF").map((t) => t.name)).toEqual(["--color-white"]);
+    expect(findTokensByValue(tokens, "#ffffffff").map((t) => t.name)).toEqual(["--color-white"]);
+    expect(findTokensByValue(tokens, "#ffffff80")).toEqual([]);
+    expect(normalizeValue("rgba( 0, 0, 0, .5 )")).toBe(normalizeValue("rgba(0,0,0,.5)"));
+    expect(normalizeValue("rgb(1 23 4)")).not.toBe(normalizeValue("rgb(12 3 4)"));
+  });
+
   it("treats rem and px as the same length at the default root size", () => {
     expect(findTokensByValue(tokens, "0.5rem").map((t) => t.name)).toEqual(["--space-2"]);
   });

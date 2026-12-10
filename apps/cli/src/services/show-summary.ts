@@ -3,7 +3,7 @@
  *
  * The quick start is `npx ahoybuoy show all`, and on Lambgoat it printed
  * 1.3 MB of JSON. Agents and pipes still get the JSON; a person at a
- * terminal gets the facts that fit on one screen: what the code hardcodes
+ * terminal gets a short summary of the facts: what the code hardcodes
  * (colors, font sizes, spacing), how much of it a token already covers,
  * where it is concentrated, and which colors are new this week.
  */
@@ -71,6 +71,8 @@ function distinct(findings: ValueFinding[]): number {
   return new Set(findings.map((f) => (isColorValue(f.value) ? normalizeColor(f.value) : f.value))).size;
 }
 
+const UNLOADED_SHOWN = 3;
+
 export function formatShowSummary(input: ShowSummaryInput): string[] {
   const findings = valueFindings(input.drifts);
   const files = new Map<string, number>();
@@ -106,8 +108,13 @@ export function formatShowSummary(input: ShowSummaryInput): string[] {
           : "No design tokens found.",
     );
   }
-  for (const file of input.unloadedTokenFiles ?? []) {
+  // A theme folder can hold dozens; the summary names a few and counts the rest.
+  const unloaded = input.unloadedTokenFiles ?? [];
+  for (const file of unloaded.slice(0, UNLOADED_SHOWN)) {
     lines.push(`! ${describeUnloadedTokenFile(file)}`);
+  }
+  if (unloaded.length > UNLOADED_SHOWN) {
+    lines.push(`! ${unloaded.length - UNLOADED_SHOWN} more token files nothing uses (buoy show all --json lists them)`);
   }
 
   if (files.size > 0) {
@@ -122,7 +129,9 @@ export function formatShowSummary(input: ShowSummaryInput): string[] {
   if (fresh && fresh.colors.length > 0) {
     lines.push("");
     lines.push(
-      `New this week: ${plural(fresh.colors.length, "color")} no commit before ${fresh.since} used: ${fresh.colors.slice(0, 8).join(", ")}` +
+      // Compared with one snapshot, the last commit before that date: a
+      // colour removed before then and brought back counts as new.
+      `New this week: ${plural(fresh.colors.length, "color")} not in the last commit before ${fresh.since}: ${fresh.colors.slice(0, 8).join(", ")}` +
         (fresh.colors.length > 8 ? ` and ${fresh.colors.length - 8} more` : ""),
     );
   }
@@ -138,8 +147,10 @@ export function formatShowSummary(input: ShowSummaryInput): string[] {
 }
 
 /**
- * Hardcoded colors in the code now that no commit from `days` ago used.
- * Null when there is no git history that old (a new repo is all new).
+ * Hardcoded colors in the code now that the code did not use `days` ago:
+ * compared with the last commit before the start of that day (UTC), the
+ * date `since` names, not with every older commit. Null when there is no
+ * git history that old (a new repo is all new).
  */
 export function newColorsThisWeek(
   projectRoot: string,
@@ -147,10 +158,14 @@ export function newColorsThisWeek(
   days = 7,
   now: Date = new Date(),
 ): { since: string; colors: string[] } | null {
-  const since = new Date(now.getTime() - days * 86_400_000);
+  // The start of the day, so "before <date>" means what it says.
+  const since = new Date(new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 10));
   let ref = "";
   try {
-    ref = execFileSync("git", ["rev-list", "-1", `--before=${since.toISOString()}`, "HEAD"], {
+    // --before keeps a commit made at the cut itself; one second earlier
+    // leaves a commit at 00:00:00 on that date out.
+    const cut = new Date(since.getTime() - 1000).toISOString();
+    ref = execFileSync("git", ["rev-list", "-1", `--before=${cut}`, "HEAD"], {
       cwd: projectRoot,
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "ignore"],

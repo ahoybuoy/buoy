@@ -12,6 +12,7 @@ import {
   inProjectPath,
   projectPathTarget,
   projectScansFile,
+  routePathCheck,
 } from "../check.js";
 import type { DriftSignal } from "@buoy-design/core";
 
@@ -152,6 +153,69 @@ describe("check command", () => {
       expect(projectScansFile(config, root, "src/app/page.test.tsx")).toBe(false);
       expect(projectScansFile(config, root, "docs/guide.md")).toBe(false);
       expect(projectScansFile(config, root, "src/Lambgoat.Web/wwwroot/lib/bootstrap/bootstrap.min.css")).toBe(false);
+    });
+
+    it("does not count a stylesheet the config excludes as read", () => {
+      // CodeRabbit on #51: checkStylesheets skips src/legacy/site.css, so the
+      // project scan would say "No drift detected" without reading it.
+      const root = project();
+      mkdirSync(join(root, "src/legacy"), { recursive: true });
+      writeFileSync(join(root, "src/legacy/site.css"), "a { color: #123456; }\n");
+      const config = { sources: { react: { enabled: true, include: ["src/**/*.tsx"], exclude: ["**/legacy/**"] } } } as never;
+      expect(projectScansFile(config, root, "src/legacy/site.css")).toBe(false);
+      expect(projectScansFile(config, root, "src/Lambgoat.Web/wwwroot/css/home-redesign.css")).toBe(true);
+    });
+
+    it("checks a file with --tokens or --strict-remote on its own, and refuses them for a project check", () => {
+      // CodeRabbit on #51: the project scan reads neither flag, so
+      // `buoy drift check src/App.tsx --tokens external.css` ignored it.
+      const root = project();
+      const config = { sources: { react: { enabled: true, include: ["src/**/*.tsx"] } } } as never;
+      const file = { root, path: "src/Lambgoat.Web/wwwroot/css/home-redesign.css" };
+      expect(routePathCheck(config, file, {})).toBe("project");
+      expect(routePathCheck(config, file, { tokens: "external.css" })).toBe("single-source");
+      expect(routePathCheck(config, file, { strictRemote: true })).toBe("single-source");
+      expect(routePathCheck(config, { root, path: "docs/guide.md" }, {})).toBe("single-source");
+      // A folder, the whole project or --staged: the flags cannot apply.
+      expect(() => routePathCheck(config, { root, path: "src" }, { tokens: "external.css" })).toThrow(/--tokens and --strict-remote/);
+      expect(() => routePathCheck(config, null, { strictRemote: true })).toThrow(/--tokens and --strict-remote/);
+      expect(() => routePathCheck(config, file, { staged: true, tokens: "x.css" })).toThrow(/--tokens and --strict-remote/);
+      expect(routePathCheck(config, { root, path: "src" }, {})).toBe("project");
+      expect(routePathCheck(config, null, { staged: true })).toBe("project");
+    });
+
+    it("says why --tokens cannot check a project file only the project scan reads", () => {
+      // CodeRabbit on #52: an Angular component (.ts) with --tokens went to
+      // the single-source check, which reads no .ts file, and failed with
+      // "Unsupported source type" although the project scan reads it.
+      const root = project();
+      mkdirSync(join(root, "src/app"), { recursive: true });
+      writeFileSync(join(root, "src/app/app.component.ts"), "@Component({ template: '<p></p>' }) export class AppComponent {}\n");
+      writeFileSync(join(root, "src/app/Card.tsx"), "export const Card = () => <div />;\n");
+      const config = { sources: { angular: { enabled: true, include: ["src/**/*.component.ts"] }, react: { enabled: true, include: ["src/**/*.tsx"] } } } as never;
+      const component = { root, path: "src/app/app.component.ts" };
+      expect(routePathCheck(config, component, {})).toBe("project");
+      expect(() => routePathCheck(config, component, { tokens: "external.css" })).toThrow(
+        /src\/app\/app\.component\.ts is a \.ts file, which only the project scan reads.*drop --tokens and --strict-remote/,
+      );
+      expect(() => routePathCheck(config, component, { strictRemote: true })).toThrow(/only the project scan reads/);
+      // A type the single-source check reads still takes it.
+      expect(routePathCheck(config, { root, path: "src/app/Card.tsx" }, { tokens: "external.css" })).toBe("single-source");
+    });
+
+    it("judges a file with no extension by its content, as the single-source check does", () => {
+      // CodeRabbit on #52 (33eaf98): an extensionless page holding HTML was
+      // refused by extension alone, though the check reads it as markup.
+      const root = project();
+      mkdirSync(join(root, "templates"), { recursive: true });
+      writeFileSync(join(root, "templates/page"), "<!doctype html>\n<html><body><p style=\"color: #123456\">Hi</p></body></html>\n");
+      writeFileSync(join(root, "templates/helper"), "import { x } from './x';\nexport default x;\n");
+      const config = { sources: { templates: { enabled: true, include: ["templates/*"], type: "html" } } } as never;
+      expect(routePathCheck(config, { root, path: "templates/page" }, { tokens: "external.css" })).toBe("single-source");
+      // Content the check cannot read still stops before routing.
+      expect(() => routePathCheck(config, { root, path: "templates/helper" }, { tokens: "external.css" })).toThrow(
+        /templates\/helper is a file with no extension, which only the project scan reads/,
+      );
     });
 
     it("matches a path and everything under it", () => {

@@ -10,7 +10,7 @@
  */
 import { execFileSync } from "node:child_process";
 import type { DesignToken, DriftSignal, Severity } from "@buoy-design/core";
-import { isVendoredPath } from "@buoy-design/core";
+import { canonicalColor, isVendoredPath } from "@buoy-design/core";
 import { parseAffectedEntry } from "./snapshot.js";
 import { describeUnloadedTokenFile, tokenSourcePath, type UnloadedTokenFile } from "../scan/token-reach.js";
 
@@ -32,14 +32,13 @@ export function isColorValue(value: string): boolean {
   return COLOR.test(value.trim());
 }
 
-/** #FFF, #ffffff and #ffffffff are one colour; rgba( 0, 0, 0, .5 ) and rgba(0,0,0,.5) too. */
+/**
+ * #FFF, #ffffff and #ffffffff are one colour; rgba( 0, 0, 0, .5 ) and
+ * rgba(0,0,0,.5) too; rgb(1 23 4) and rgb(12 3 4) are not. The same rule
+ * as token values (canonicalColor).
+ */
 export function normalizeColor(value: string): string {
-  const v = value.trim().toLowerCase();
-  if (!v.startsWith("#")) return v.replace(/\s+/g, "");
-  let hex = v.slice(1);
-  if (hex.length === 3 || hex.length === 4) hex = [...hex].map((c) => c + c).join("");
-  if (hex.length === 8 && hex.endsWith("ff")) hex = hex.slice(0, 6);
-  return `#${hex}`;
+  return canonicalColor(value);
 }
 
 function driftFile(drift: DriftSignal): string {
@@ -64,47 +63,86 @@ function exactTokens(drift: DriftSignal): Map<string, string> {
   return new Map([...map].filter((e): e is [string, string] => e[1] !== null));
 }
 
-/** Every hardcoded value the drifts name, one per occurrence, in file and line order. */
-export function valueFindings(drifts: DriftSignal[]): ValueFinding[] {
-  const findings: ValueFinding[] = [];
-  for (const drift of drifts) {
-    if (drift.type !== "hardcoded-value") continue;
-    const file = driftFile(drift);
-    // Stylesheet findings carry each value with its own token (file-check's per-line issues).
-    if (drift.details?.values?.length) {
-      for (const v of drift.details.values) {
-        findings.push({ file, line: v.line, label: v.property, value: v.value, token: v.token, severity: drift.severity });
-      }
-      continue;
-    }
-    const tokens = exactTokens(drift);
-    for (const entry of drift.details?.affectedFiles ?? []) {
-      const parsed = parseAffectedEntry(entry);
-      if (!parsed) continue;
-      const written = entry.replace(/\s*\([^()]*\)\s*$/, "").trim();
-      const tailwind = /\[[^\]]+\]$/.test(written) && !written.includes(": ");
-      findings.push({
-        file,
-        line: parsed.line,
-        label: tailwind ? written : parsed.property ?? "",
-        value: parsed.value,
-        token: tokens.get(written) ?? tokens.get(parsed.value),
-        severity: drift.severity,
-      });
-    }
+/** The values one drift names, each on its line. */
+function driftValues(drift: DriftSignal): ValueFinding[] {
+  const file = driftFile(drift);
+  // Findings that carry each value with its own token: stylesheets, components.
+  if (drift.details?.values?.length) {
+    return drift.details.values.map((v) => ({ file, line: v.line, label: v.property, value: v.value, token: v.token, severity: drift.severity }));
   }
-  return findings.sort((a, b) => a.file.localeCompare(b.file) || (a.line ?? 0) - (b.line ?? 0));
+  const tokens = exactTokens(drift);
+  const rows: ValueFinding[] = [];
+  for (const entry of drift.details?.affectedFiles ?? []) {
+    const parsed = parseAffectedEntry(entry);
+    if (!parsed) continue;
+    const written = entry.replace(/\s*\([^()]*\)\s*$/, "").trim();
+    const tailwind = /\[[^\]]+\]$/.test(written) && !written.includes(": ");
+    rows.push({
+      file,
+      line: parsed.line,
+      label: tailwind ? written : parsed.property ?? "",
+      value: parsed.value,
+      // Only a suggestion keyed by what was written ("pt-[4px] → pt-1"). A
+      // value alone ("16px → token") may be another property's token.
+      token: tokens.get(written),
+      severity: drift.severity,
+    });
+  }
+  if (rows.length > 0) return rows;
+  // Nothing listable: still one row, so every value counted is a value shown.
+  const line = /:(\d+)(?::\d+)?$/.exec(drift.source.location ?? "")?.[1];
+  return [{ file, ...(line ? { line: Number(line) } : {}), label: "", value: drift.message, severity: drift.severity }];
 }
 
-/** Counts by severity, one per value (a stylesheet finding holding 62 values counts 62). */
+const RANK: Record<Severity, number> = { critical: 2, warning: 1, info: 0 };
+
+/**
+ * Every hardcoded value the drifts name, one per occurrence, in file and
+ * line order. Two checks can name the same writes of one component (its
+ * colours, and the token-utility check): they are listed once, as many as
+ * the check that saw the most, at the higher severity, with the token
+ * either names. A check is known by its finding's id: the utility check
+ * makes one finding per write, all with one id, so identical writes on one
+ * line add up within it. Two components on one line are two sets of writes.
+ * A write with no line (a template's) merges the same way.
+ */
+export function valueFindings(drifts: DriftSignal[]): ValueFinding[] {
+  // value on a line (or with no line: "template"), per component -> finding
+  // id -> the rows it names there
+  const seen = new Map<string, Map<string, ValueFinding[]>>();
+  for (const drift of drifts) {
+    if (drift.type !== "hardcoded-value") continue;
+    for (const row of driftValues(drift)) {
+      const key = JSON.stringify([drift.source.entityId, row.file, row.line ?? null, row.label, row.value]);
+      const checks = seen.get(key) ?? new Map<string, ValueFinding[]>();
+      checks.set(drift.id, [...(checks.get(drift.id) ?? []), row]);
+      seen.set(key, checks);
+    }
+  }
+  const rows: ValueFinding[] = [];
+  for (const checks of seen.values()) {
+    const found = [...checks.values()];
+    const all = found.flat();
+    const most = found.reduce((a, b) => (b.length > a.length ? b : a));
+    const severity = all.reduce((s, r) => (RANK[r.severity] > RANK[s] ? r.severity : s), all[0]!.severity);
+    const token = all.find((r) => r.token)?.token;
+    rows.push(...most.map((r) => ({ ...r, severity, ...(token && !r.token ? { token } : {}) })));
+  }
+  return rows.sort((a, b) => a.file.localeCompare(b.file) || (a.line ?? 0) - (b.line ?? 0));
+}
+
+/**
+ * Counts by severity, one per value the report lists (a stylesheet finding
+ * holding 62 values counts 62), and one per other finding.
+ */
 export function countBySeverity(drifts: DriftSignal[]): Record<Severity, number> & { total: number } {
   const counts = { critical: 0, warning: 0, info: 0, total: 0 };
-  for (const drift of drifts) {
-    // Counted with the same parse the report lists them with.
-    const n = drift.type === "hardcoded-value" ? Math.max(1, valueFindings([drift]).length) : 1;
-    counts[drift.severity] += n;
-    counts.total += n;
-  }
+  const add = (severity: Severity) => {
+    counts[severity]++;
+    counts.total++;
+  };
+  for (const f of valueFindings(drifts)) add(f.severity);
+  for (const drift of drifts) if (drift.type !== "hardcoded-value") add(drift.severity);
   return counts;
 }
 

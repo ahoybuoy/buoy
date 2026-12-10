@@ -58,8 +58,11 @@ export function createBuoyMcpServer(options: BuoyMcpOptions): McpServer {
     return scanCache;
   };
   const getTokens = async () => (await getScan()).tokens;
-  const unusedTokenFilesNote = async () => {
-    const files = (await getScan()).unusedTokenFiles;
+  // Takes the scan the answer was built from: a second getScan() can be a
+  // newer scan once the cache expires, and warn about files the same answer
+  // still recommends.
+  const unusedTokenFilesNote = (scan: { unusedTokenFiles: string[] }) => {
+    const files = scan.unusedTokenFiles;
     return files.length > 0
       ? { unusedTokenFiles: files, unusedTokenFilesNote: "No page loads these files: a var() of a name only they define resolves to nothing. Do not write their tokens." }
       : {};
@@ -96,7 +99,8 @@ export function createBuoyMcpServer(options: BuoyMcpOptions): McpServer {
       },
     },
     async ({ category, query, limit }) => {
-      const tokens = await getTokens();
+      const scan = await getScan();
+      const tokens = scan.tokens;
       const q = query?.toLowerCase();
       const matched = tokens
         .filter((t) => !category || t.category === category)
@@ -114,7 +118,7 @@ export function createBuoyMcpServer(options: BuoyMcpOptions): McpServer {
           byCategory,
           sample,
           note: "Summary only. Pass category (or query) for the full list, or call context_for_file with the file you are editing to get just the tokens, scales and components it needs.",
-          ...(await unusedTokenFilesNote()),
+          ...unusedTokenFilesNote(scan),
         });
       }
       return json({
@@ -123,7 +127,7 @@ export function createBuoyMcpServer(options: BuoyMcpOptions): McpServer {
         matched: matched.length,
         tokens: matched.slice(0, limit ?? 200).map(summarizeToken),
         ...(tokens.length === 0 ? await inferredFallback(category, q) : {}),
-        ...(await unusedTokenFilesNote()),
+        ...unusedTokenFilesNote(scan),
       });
     },
   );
@@ -180,7 +184,8 @@ export function createBuoyMcpServer(options: BuoyMcpOptions): McpServer {
       }
       const content = await readFile(abs, "utf8").catch(() => "");
       const neighbors = await readNeighbors(proj.projectRoot, rel);
-      const { tokens, components } = await getScan();
+      const scan = await getScan();
+      const { tokens, components } = scan;
       const issues = content ? (await checkDrift(proj, [rel], tokens)).issues : [];
       const context = buildFileContext({ file: { path: rel, content }, neighbors, tokens, components, issues });
       const teamDecisions = mergeDecisions(configDecisions(proj.config, rel), await getCloudDecisions(proj.projectRoot, rel));
@@ -194,7 +199,7 @@ export function createBuoyMcpServer(options: BuoyMcpOptions): McpServer {
       // Compact JSON: this tool exists to keep context small.
       const body = {
         ...(tokens.length === 0 ? { ...withDecisions, ...(await inferredFallback()) } : withDecisions),
-        ...(await unusedTokenFilesNote()),
+        ...unusedTokenFilesNote(scan),
       };
       return { content: [{ type: "text" as const, text: JSON.stringify(body) }] };
     },

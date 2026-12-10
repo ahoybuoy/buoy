@@ -663,6 +663,37 @@ describe("TokenScanner", () => {
       expect(primary[0]!.metadata.alsoDefinedIn).toEqual(["src/Lambgoat.Web/wwwroot/css/site.min.css"]);
     });
 
+    it("does not take one colour spelled two ways for a theme", async () => {
+      // CodeRabbit on #51: #fff after #ffffff was kept as an alternate value.
+      vol.fromJSON({ "/project/tokens.css": ":root { --color-text: #ffffff; }\n@media print { :root { --color-text: #FFF; } }\n" });
+      const result = await new TokenScanner({ projectRoot: "/project", files: ["tokens.css"] }).scan();
+      expect(result.items.find((t) => t.name === "--color-text")!.metadata.alternateValues).toBeUndefined();
+    });
+
+    it("folds stylesheets into one token only when they define the same values", async () => {
+      // CodeRabbit on #51: b.css's white folded into a.css's token, so its
+      // dark-mode black became a token of its own, and a loaded file's token
+      // took on another file's alternate.
+      vol.fromJSON({
+        "/project/a.css": ":root { --surface: #fff; }\n",
+        "/project/b.css": ":root { --surface: #fff; }\n.dark { --surface: #000; }\n",
+        "/project/c.css": ":root { --surface: #fff; }\n",
+      });
+      const result = await new TokenScanner({ projectRoot: "/project", files: ["a.css", "b.css", "c.css"] }).scan();
+      const surface = result.items
+        .filter((t) => t.name === "--surface")
+        .map((t) => ({
+          path: (t.source as { path: string }).path,
+          value: t.value,
+          alternates: t.metadata.alternateValues,
+          alsoDefinedIn: t.metadata.alsoDefinedIn,
+        }));
+      expect(surface).toEqual([
+        { path: "a.css", value: { type: "color", hex: "#fff" }, alternates: undefined, alsoDefinedIn: ["c.css"] },
+        { path: "b.css", value: { type: "color", hex: "#fff" }, alternates: [{ type: "color", hex: "#000" }], alsoDefinedIn: undefined },
+      ]);
+    });
+
     it("keeps same-named tokens whose values differ", async () => {
       vol.fromJSON({
         "/project/apps/web/theme.css": ":root { --radius: 8px; }",

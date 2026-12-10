@@ -2,9 +2,9 @@
 import { stagedChangedLines } from "../services/changed-lines.js";
 import { formatNotedLine, summarizeNoted } from "../services/intent-judge.js";
 import { Command } from "commander";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { minimatch } from "minimatch";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, extname, isAbsolute, relative, resolve } from "node:path";
 import { loadConfig, getConfigPath } from "../config/loader.js";
 import { buildAutoConfig } from "../config/auto-detect.js";
 import type { BuoyConfig } from "../config/schema.js";
@@ -14,10 +14,13 @@ import {
   DriftAnalysisService,
   hasDriftsAboveThreshold,
   calculateDriftSummary,
+  configuredExcludes,
 } from "../services/drift-analysis.js";
 import {
   classifyCheckInput,
   runSingleSourceOrRemoteCheck,
+  singleSourceReads,
+  SINGLE_SOURCE_TYPES,
 } from "../services/remote-check.js";
 import { askForConsent, sendFirstRunOnce, sendTelemetry } from '../telemetry/index.js';
 import { formatUpgradeHint } from "../utils/upgrade-hints.js";
@@ -210,7 +213,8 @@ export function projectPathTarget(target: string, cwd: string = process.cwd()): 
 export function projectScansFile(config: BuoyConfig, root: string, path: string): boolean {
   const abs = resolve(root, path);
   if (existsSync(abs) && statSync(abs).isDirectory()) return true;
-  if (isCheckedStylesheet(path)) return true;
+  // The stylesheet check skips what a source excludes (checkStylesheets).
+  if (isCheckedStylesheet(path, configuredExcludes(config))) return true;
   const match = (patterns: unknown) =>
     Array.isArray(patterns) && patterns.some((p) => typeof p === "string" && minimatch(path, p, { dot: true }));
   for (const source of Object.values(config.sources ?? {}) as Array<Record<string, unknown> | undefined>) {
@@ -218,6 +222,42 @@ export function projectScansFile(config: BuoyConfig, root: string, path: string)
     if ((match(source.include) || match(source.files)) && !match(source.exclude)) return true;
   }
   return false;
+}
+
+/**
+ * Where a check runs: the project scan, or the single-source check that
+ * reads a file on its own. `--tokens` and `--strict-remote` belong to the
+ * single-source check and the project scan reads neither, so a file that
+ * carries them is checked on its own, and a project, folder or --staged
+ * check refuses them rather than ignore them.
+ */
+export function routePathCheck(
+  config: BuoyConfig,
+  target: { root: string; path: string } | null,
+  options: { staged?: boolean; tokens?: string; strictRemote?: boolean },
+): "project" | "single-source" {
+  const singleSourceFlags = Boolean(options.tokens || options.strictRemote);
+  if (target && target.path !== "" && !options.staged) {
+    const abs = resolve(target.root, target.path);
+    const folder = existsSync(abs) && statSync(abs).isDirectory();
+    if (!folder) {
+      const projectReads = projectScansFile(config, target.root, target.path);
+      // An Angular component, a .js or a Razor view: the project scan reads
+      // it, the single-source check cannot, so the flags have nowhere to go.
+      // An extensionless file is judged by its content, as the check would.
+      if (singleSourceFlags && projectReads && !singleSourceReads(target.path, () => readFileSync(abs))) {
+        const ext = extname(target.path).toLowerCase();
+        throw new Error(
+          `${target.path} is ${ext ? `a ${ext} file` : "a file with no extension"}, which only the project scan reads, with the project's own tokens; --tokens and --strict-remote check one ${SINGLE_SOURCE_TYPES} file on its own. To check this file, drop --tokens and --strict-remote.`,
+        );
+      }
+      if (singleSourceFlags || !projectReads) return "single-source";
+    }
+  }
+  if (singleSourceFlags) {
+    throw new Error("--tokens and --strict-remote apply to a single file or URL check; a project, folder or --staged check uses the project's own tokens and config");
+  }
+  return "project";
 }
 
 /** Is this project-relative file the path, or inside it? */
@@ -373,6 +413,13 @@ export function createCheckCommand(): Command {
           const exitCode = hasDriftsAboveThreshold(drifts, failOn) ? 1 : 0;
           const format = options.format as OutputFormat;
 
+          // Same order as the project route: the preview comes before --format.
+          if (options.previewComment) {
+            console.log(generatePRCommentPreview(drifts, summary));
+            flushAndExit(exitCode);
+            return;
+          }
+
           if (format === "ai-feedback") {
             console.log(formatAiFeedback(drifts, exitCode, summary));
             flushAndExit(exitCode);
@@ -440,8 +487,8 @@ export function createCheckCommand(): Command {
 
         // A file in the project that none of its sources read (a .tsx outside
         // the include globs, a README) would pass without being looked at:
-        // check it on its own, as before.
-        if (pathTarget && pathTarget.path !== "" && !options.staged && !projectScansFile(config, pathTarget.root, pathTarget.path)) {
+        // check it on its own, as before. So is a file given --tokens.
+        if (routePathCheck(config, pathTarget, options) === "single-source") {
           await runSingleSource();
           return;
         }

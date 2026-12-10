@@ -126,7 +126,7 @@ buoy
 | `buoy show all` | Everything in one call |
 | `buoy show history` | Past scan results |
 
-All `show` subcommands output JSON by default. `show all` prints a one-screen
+All `show` subcommands output JSON by default. `show all` prints a short
 summary when stdout is a terminal, and JSON when piped or with `--json`.
 
 ### Setup & CI

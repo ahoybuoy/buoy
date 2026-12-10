@@ -1770,7 +1770,7 @@ export function createShowCommand(): Command {
     .option("--json", "Output as JSON")
     .action(async (options, command) => {
       const parentOpts = command.parent?.opts() || {};
-      // A person at a terminal gets a one-screen summary; agents, pipes and
+      // A person at a terminal gets a short summary; agents, pipes and
       // --json get the full JSON (1.3 MB on Lambgoat).
       const json = options.json || parentOpts.json === true || !process.stdout.isTTY;
       if (json) setJsonMode(true);

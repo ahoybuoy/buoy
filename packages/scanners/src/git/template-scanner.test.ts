@@ -46,7 +46,7 @@ import {
   DEPRECATED_COMPONENT_QWIK,
   COMPONENT_WITH_INLINE_HANDLERS_QWIK,
 } from '../__tests__/fixtures/qwik-components.js';
-import { TemplateScanner } from './template-scanner.js';
+import { TemplateScanner, templateTypeForFile } from './template-scanner.js';
 
 describe('TemplateScanner - Astro', () => {
   beforeEach(() => {
@@ -1113,5 +1113,20 @@ describe('TemplateScanner - Inline Style Detection', () => {
       const colorSignals = signals.filter(s => s.type === 'color-value');
       expect(colorSignals.length).toBe(0);
     });
+  });
+});
+
+describe('templateTypeForFile', () => {
+  it('parses a file by an extension only one other template type uses', () => {
+    expect(templateTypeForFile('src/components/Card.astro', 'razor')).toBe('astro');
+    expect(templateTypeForFile('Views/Home/Index.cshtml', 'astro')).toBe('razor');
+    expect(templateTypeForFile('views/home.blade.php', 'erb')).toBe('blade');
+  });
+
+  it("keeps the configured type for its own extension and for shared ones", () => {
+    expect(templateTypeForFile('views/home.blade.php', 'php')).toBe('php');
+    expect(templateTypeForFile('templates/home.html', 'django')).toBe('django');
+    expect(templateTypeForFile('src/App.tsx', 'qwik')).toBe('qwik');
+    expect(templateTypeForFile('README', 'astro')).toBe('astro');
   });
 });

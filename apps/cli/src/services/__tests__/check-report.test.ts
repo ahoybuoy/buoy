@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { DesignToken } from "@buoy-design/core";
+import type { Component, DesignToken } from "@buoy-design/core";
+import { SemanticDiffEngine, checkTokenUtilityUsage, detectTokenUtilities } from "@buoy-design/core";
 import { checkStylesheets, stylesheetIssuesToDrifts } from "../stylesheet-drift.js";
 import {
   committedColorFiles,
@@ -161,6 +162,9 @@ describe("colour identity", () => {
     expect(normalizeColor("#FFF")).toBe("#ffffff");
     expect(normalizeColor("#ffffffff")).toBe("#ffffff");
     expect(normalizeColor("rgba( 0, 0, 0, .82 )")).toBe("rgba(0,0,0,.82)");
+    // CodeRabbit on #52 (tokenValueKey had the same rule): stripping every
+    // space made rgb(1 23 4) and rgb(12 3 4) one colour.
+    expect(normalizeColor("rgb(1 23 4)")).not.toBe(normalizeColor("rgb(12 3 4)"));
     const committed = new Map([["#ffbf00", new Set(["Index.cshtml"])]]);
     expect(newColors([{ file: "a.css", label: "colour", value: "#FFBF00", severity: "warning" }], committed)).toEqual([]);
   });
@@ -183,5 +187,121 @@ describe("colour identity", () => {
 
   it("has nothing to compare against outside git", () => {
     expect(committedColorFiles(mkdtempSync(join(tmpdir(), "buoy-no-git-")))).toBeNull();
+  });
+});
+
+describe("value rows (CodeRabbit on #51)", () => {
+  const component = (hardcodedValues: NonNullable<Component["metadata"]["hardcodedValues"]>): Component =>
+    ({
+      id: "react:src/Card.tsx:Card", name: "Card",
+      source: { type: "react", path: "src/Card.tsx", exportName: "Card", line: 1 },
+      props: [], variants: [], slots: [], dependencies: [],
+      metadata: { hardcodedValues },
+      scannedAt: new Date(),
+    }) as unknown as Component;
+
+  it("gives each value the token for its own property: a font-size token is no padding fix", () => {
+    // Only a font-size token holds 16px. tokenSuggestions reads "16px → token"
+    // by value alone, so the padding row was handed the font-size token.
+    const card = component([
+      { type: "spacing", value: "16px", property: "padding", location: "line 3" },
+      { type: "fontSize", value: "16px", property: "fontSize", location: "line 4" },
+    ]);
+    const fontSize = token("--font-size-md", { type: "spacing", value: 16, unit: "px" }, "typography", "src/tokens.css");
+    const { drifts } = new SemanticDiffEngine().analyzeComponents([card], { availableTokens: [fontSize] });
+    const rows = valueFindings(drifts).map((f) => [f.line, f.label, f.value, f.token]);
+    expect(rows).toEqual([
+      [3, "padding", "16px", undefined],
+      [4, "fontSize", "16px", expect.stringContaining("--font-size-md")],
+    ]);
+  });
+
+  it("lists every value it counts, once, when the utility check reports it too", () => {
+    // checkUtilities drifts carried only `details.actual`: counted, never listed.
+    const card = component([
+      { type: "spacing", value: "16px", property: "padding", location: "line 3" },
+      { type: "color", value: "#ff0000", property: "color", location: "line 4" },
+    ]);
+    const utilities = detectTokenUtilities([card], [{ file: "src/theme.ts", content: "export { getSpacing, getColor };\n" }]);
+    const utilityDrifts = checkTokenUtilityUsage([card], utilities);
+    expect(utilityDrifts.length).toBeGreaterThan(0);
+    const { drifts } = new SemanticDiffEngine().analyzeComponents([card], {});
+    const all = [...drifts, ...utilityDrifts];
+
+    const rows = valueFindings(all);
+    expect(rows.map((f) => [f.file, f.line, f.label, f.value])).toEqual([
+      ["src/Card.tsx", 3, "padding", "16px"],
+      ["src/Card.tsx", 4, "color", "#ff0000"],
+    ]);
+    // The colour is a warning from the component check; the utility check says info.
+    expect(rows.find((f) => f.value === "#ff0000")?.severity).toBe("warning");
+    const counts = countBySeverity(all);
+    expect(counts.total).toBe(rows.length);
+    expect(counts).toMatchObject({ warning: 1, info: 1 });
+  });
+
+  it("keeps one row per component when two components write the same value on one line", () => {
+    // CodeRabbit on #52: rows merged by file, line, property and value, so
+    // two components on one line (`const A = …; const B = …`) listed one.
+    const a = component([{ type: "color", value: "#ff0000", property: "color", location: "line 2" }]);
+    const b = {
+      ...component([{ type: "color", value: "#ff0000", property: "color", location: "line 2" }]),
+      id: "react:src/Card.tsx:CardTitle", name: "CardTitle",
+    } as Component;
+    const { drifts } = new SemanticDiffEngine().analyzeComponents([a, b], {});
+    expect(drifts.filter((d) => d.type === "hardcoded-value")).toHaveLength(2);
+    expect(valueFindings(drifts).map((f) => [f.file, f.line, f.value])).toEqual([
+      ["src/Card.tsx", 2, "#ff0000"],
+      ["src/Card.tsx", 2, "#ff0000"],
+    ]);
+    expect(countBySeverity(drifts).total).toBe(2);
+  });
+
+  it("counts each write the utility check reports, one finding per write", () => {
+    // CodeRabbit on #52: the utility check makes one finding per write, so
+    // two identical writes on one line were merged as one value seen twice.
+    const card = component([
+      { type: "color", value: "#ff0000", property: "color", location: "line 4" },
+      { type: "color", value: "#ff0000", property: "color", location: "line 4" },
+    ]);
+    const utilities = detectTokenUtilities([card], [{ file: "src/theme.ts", content: "export { getColor };\n" }]);
+    const utilityDrifts = checkTokenUtilityUsage([card], utilities);
+    expect(utilityDrifts).toHaveLength(2);
+    expect(valueFindings(utilityDrifts)).toHaveLength(2);
+    // With the component check naming the same two writes: still two.
+    const { drifts } = new SemanticDiffEngine().analyzeComponents([card], {});
+    expect(valueFindings([...utilityDrifts, ...drifts])).toHaveLength(2);
+    expect(valueFindings([...drifts, ...utilityDrifts])).toHaveLength(2);
+  });
+
+  it("merges the two checks' rows for writes with no line, as for located ones", () => {
+    // CodeRabbit on #52 (33eaf98): a template write ("template", no line)
+    // skipped the merge, so the component and utility checks each listed it.
+    const card = component([
+      { type: "color", value: "#ff0000", property: "color", location: "template" },
+      { type: "color", value: "#ff0000", property: "color", location: "template" },
+    ]);
+    const utilities = detectTokenUtilities([card], [{ file: "src/theme.ts", content: "export { getColor };\n" }]);
+    const utilityDrifts = checkTokenUtilityUsage([card], utilities);
+    const { drifts } = new SemanticDiffEngine().analyzeComponents([card], {});
+    const rows = valueFindings([...drifts, ...utilityDrifts]);
+    // Two writes, each listed once, at the component check's severity.
+    expect(rows.map((f) => [f.line, f.value, f.severity])).toEqual([
+      [undefined, "#ff0000", "warning"],
+      [undefined, "#ff0000", "warning"],
+    ]);
+    expect(countBySeverity([...drifts, ...utilityDrifts]).total).toBe(2);
+  });
+
+  it("still counts and lists a hardcoded-value finding that names no value", () => {
+    const drift = {
+      id: "d", type: "hardcoded-value", severity: "info", message: "Card hardcodes a value",
+      source: { entityType: "component", entityId: "c", entityName: "Card", location: "src/Card.tsx:7" },
+      details: {}, detectedAt: new Date(),
+    } as never;
+    expect(valueFindings([drift])).toEqual([
+      { file: "src/Card.tsx", line: 7, label: "", value: "Card hardcodes a value", severity: "info" },
+    ]);
+    expect(countBySeverity([drift]).total).toBe(1);
   });
 });
