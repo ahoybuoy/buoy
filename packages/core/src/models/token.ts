@@ -204,7 +204,7 @@ export function fixedValueTokens<T extends DesignToken>(tokens: T[]): T[] {
 }
 
 // Units a design length, duration, angle or ratio is written in.
-const NUMBER_WITH_UNIT = /^[+-]?(\d+\.?\d*|\.\d+)(px|r?em|%|v(h|w|min|max)|[dls]v[hw]|ch|ex|lh|pt|pc|cm|mm|fr|m?s|deg|rad|grad|turn)?$/i;
+const NUMBER_WITH_UNIT = /^[+-]?(\d+\.?\d*|\.\d+)(px|r?em|%|v(h|w|min|max)|[dls]v([hw]|min|max)|cq([whib]|min|max)|ch|ex|lh|pt|pc|cm|mm|fr|m?s|deg|rad|grad|turn)?$/i;
 const HEX_COLOR = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const VALUE_FUNCTION = /^(rgba?|hsla?|hwb|(ok)?lab|(ok)?lch|color|color-mix|light-dark|(repeating-)?(linear|radial|conic)-gradient|calc|min|max|clamp|var|env|cubic-bezier|steps)\(.*\)$/i;
 const GENERIC_FONT_FAMILY = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-(serif|sans-serif|monospace|rounded)|emoji|math|fangsong)$/i;

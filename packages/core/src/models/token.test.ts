@@ -222,6 +222,14 @@ describe('isDesignValueLiteral', () => {
     ]) expect(isDesignValueLiteral(literal), literal).toBe(true);
   });
 
+  it('reads container-query and small/large viewport lengths as values', () => {
+    // CodeRabbit on #49: type GapSize = '10cqw' | '20cqw' became name-only.
+    for (const literal of ['10cqw', '20cqh', '1cqi', '2cqb', '5cqmin', '50cqmax', '10svmin', '100lvmax']) {
+      expect(isDesignValueLiteral(literal), literal).toBe(true);
+    }
+    expect(isDesignValueLiteral('cqw')).toBe(false);
+  });
+
   it('reads words as names for a choice, not values', () => {
     for (const literal of [
       'open', 'closed', 'primary', 'danger', 'sm', 'md', '2xl', 'ghost', 'outline', 'auto', 'inherit', 'red', 'solid',
