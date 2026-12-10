@@ -349,6 +349,27 @@ describe("applyIgnoreRules bare file names", () => {
   });
 });
 
+// File-name matching is for ignore rules only (CodeRabbit on #48): an
+// existing `*.tsx` enforce rule must not start marking nested files critical.
+describe("promote and enforce rules keep file patterns anchored", () => {
+  const nested = [createDrift({ severity: "warning", location: "src/components/Button.tsx:12" })];
+
+  it("does not promote a nested file by a bare name or glob", () => {
+    expect(applyPromoteRules(nested, [{ file: "*.tsx", to: "critical" as const, reason: "r" }])[0].severity).toBe("warning");
+    expect(applyPromoteRules(nested, [{ file: "Button.tsx", to: "critical" as const, reason: "r" }])[0].severity).toBe("warning");
+  });
+
+  it("does not enforce a nested file by a bare glob", () => {
+    expect(applyEnforceRules(nested, [{ file: "*.tsx", reason: "r" }])[0].severity).toBe("warning");
+  });
+
+  it("still promotes a root-level file and a folder pattern", () => {
+    const root = [createDrift({ severity: "warning", location: "Button.tsx:3" })];
+    expect(applyPromoteRules(root, [{ file: "*.tsx", to: "critical" as const, reason: "r" }])[0].severity).toBe("critical");
+    expect(applyEnforceRules(nested, [{ file: "src/**", reason: "r" }])[0].severity).toBe("critical");
+  });
+});
+
 describe("applyPromoteRules", () => {
   it("promotes matching drifts by file glob", () => {
     const drifts = [
