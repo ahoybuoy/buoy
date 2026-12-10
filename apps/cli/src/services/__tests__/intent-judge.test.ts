@@ -118,6 +118,25 @@ describe("withoutDeliberateValues", () => {
     ]);
   });
 
+  it("keeps only the elements of the places left in --staged scope", () => {
+    // CodeRabbit on #49: A's foreground (line 2) is out of scope and B's
+    // (line 4) is in. The kept foreground must not still claim element A,
+    // or contrast pairs it with A's background.
+    const dir = repo({ "Pair.tsx": "a\nb\nc\nd\n" });
+    const component = {
+      id: "c", name: "Pair", source: { type: "react", path: "Pair.tsx", exportName: "Pair" },
+      props: [], variants: [], tokens: [], dependencies: [],
+      metadata: { hardcodedValues: [{
+        type: "color", value: "#777777", property: "color", location: "line 2", alsoAt: ["line 4"],
+        elements: ["el@A", "el@B"], elementsAt: [["el@A"], ["el@B"]],
+      }] },
+    } as unknown as Component;
+    const staged = new IntentJudge(dir, { history: false, scope: new Map([["Pair.tsx", new Set([4])]]) });
+    expect(withoutDeliberateValues(component, staged).metadata.hardcodedValues).toEqual([
+      { type: "color", value: "#777777", property: "color", location: "line 4", elements: ["el@B"] },
+    ]);
+  });
+
   it("counts only the template writes in --staged scope", async () => {
     // CodeRabbit on #49: Svelte, Vue and Angular wrote "template" for every
     // write, so a check of line 5 alone also counted the repeat on line 6.

@@ -84,16 +84,26 @@ export function withoutDeliberateValues(component: Component, judge: IntentJudge
   let changed = false;
   const kept = values.flatMap((v) => {
     const written = [v.location, ...(v.alsoAt ?? [])];
-    const counted = written.filter((location) => {
+    const counted = written.flatMap((location, i) => {
       const line = lineOfLocation(location);
-      return line === null || !judge.skip(path, line, { property: v.property, value: v.value });
+      return line === null || !judge.skip(path, line, { property: v.property, value: v.value }) ? [i] : [];
     });
     if (counted.length === written.length) return [v];
     changed = true;
     if (counted.length === 0) return [];
-    const [location, ...alsoAt] = counted as [string, ...string[]];
-    const { alsoAt: _previous, ...rest } = v;
-    return [{ ...rest, location, ...(alsoAt.length ? { alsoAt } : {}) }];
+    const [location, ...alsoAt] = counted.map((i) => written[i]!) as [string, ...string[]];
+    const { alsoAt: _previous, elements, elementsAt, ...rest } = v;
+    // Keep only the elements of the places left, so contrast cannot pair a
+    // kept foreground with the background of an element whose write was dropped.
+    const keptAt = elementsAt ? counted.map((i) => elementsAt[i] ?? []) : undefined;
+    const keptElements = keptAt ? [...new Set(keptAt.flat())] : elements;
+    return [{
+      ...rest,
+      location,
+      ...(keptElements?.length ? { elements: keptElements } : {}),
+      ...(alsoAt.length ? { alsoAt } : {}),
+      ...(alsoAt.length && keptAt ? { elementsAt: keptAt } : {}),
+    }];
   });
   if (!changed) return component;
   return { ...component, metadata: { ...component.metadata, hardcodedValues: kept.length ? kept : undefined } };

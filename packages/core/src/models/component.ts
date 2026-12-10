@@ -87,6 +87,10 @@ export const HardcodedValueSchema = z.object({
   // Scanners keep one record per property and value; each repeat is still a
   // hardcoded value of its own.
   alsoAt: z.array(z.string()).optional(),
+  // The elements of each place in [location, ...alsoAt], in that order, when
+  // the value was set on elements. Lets a filter that drops some places
+  // (--staged) keep only the elements of the places left.
+  elementsAt: z.array(z.array(z.string())).optional(),
 });
 
 /** The line a hardcoded value's `location` names: "line 12", "src/Card.tsx:12:4"; none for "template". */

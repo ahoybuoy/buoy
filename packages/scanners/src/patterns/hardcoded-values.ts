@@ -225,6 +225,10 @@ export function groupRepeats(values: HardcodedValue[]): HardcodedValue[] {
     const key = `${h.property}:${h.value}`;
     const kept = seen.get(key);
     if (kept) {
+      if (kept.elements?.length || h.elements?.length) {
+        // Before the union below: until now kept.elements are the first place's own.
+        (kept.elementsAt ??= [kept.elements ?? [], ...(kept.alsoAt ?? []).map(() => [])]).push(h.elements ?? []);
+      }
       if (h.elements?.length) kept.elements = [...new Set([...(kept.elements ?? []), ...h.elements])];
       (kept.alsoAt ??= []).push(h.location);
       return false;
