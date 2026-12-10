@@ -314,6 +314,62 @@ describe("applyIgnoreRules", () => {
   });
 });
 
+// Buoy's PR comments name files without their folder, and the cloud ignore
+// command wrote `file: guide-markers.css` to .buoy.yaml. That rule never
+// matched the full path (maus-inc/mausVoice#349).
+describe("applyIgnoreRules bare file names", () => {
+  const drifts = [
+    createDrift({ location: "apps/docs/src/styles/guide-markers.css:23", actual: "3" }),
+    createDrift({ location: "apps/docs/src/styles/guides.css:174", actual: "3" }),
+  ];
+
+  it("matches a bare file name in any folder", () => {
+    const result = applyIgnoreRules(drifts, [{ file: "guide-markers.css" }]);
+    expect(result.map((d) => d.source.location)).toEqual(["apps/docs/src/styles/guides.css:174"]);
+  });
+
+  it("matches a bare glob by file name", () => {
+    expect(applyIgnoreRules(drifts, [{ file: "*.css" }])).toHaveLength(0);
+    expect(applyIgnoreRules(drifts, [{ file: "*.tsx" }])).toHaveLength(2);
+  });
+
+  it("ignores a column suffix on the location", () => {
+    const withColumn = [createDrift({ location: "src/components/Button.tsx:12:4" })];
+    expect(applyIgnoreRules(withColumn, [{ file: "Button.tsx" }])).toHaveLength(0);
+  });
+
+  it("keeps a brace pattern anchored when any alternative names a folder", () => {
+    const docs = [createDrift({ location: "docs/Button.tsx:3" })];
+    expect(applyIgnoreRules(docs, [{ file: "{Button.tsx,src/Card.tsx}" }])).toHaveLength(1);
+  });
+
+  it("still anchors a pattern that names a folder", () => {
+    expect(applyIgnoreRules(drifts, [{ file: "src/styles/guide-markers.css" }])).toHaveLength(2);
+    expect(applyIgnoreRules(drifts, [{ file: "apps/docs/**" }])).toHaveLength(0);
+  });
+});
+
+// File-name matching is for ignore rules only (CodeRabbit on #48): an
+// existing `*.tsx` enforce rule must not start marking nested files critical.
+describe("promote and enforce rules keep file patterns anchored", () => {
+  const nested = [createDrift({ severity: "warning", location: "src/components/Button.tsx:12" })];
+
+  it("does not promote a nested file by a bare name or glob", () => {
+    expect(applyPromoteRules(nested, [{ file: "*.tsx", to: "critical" as const, reason: "r" }])[0].severity).toBe("warning");
+    expect(applyPromoteRules(nested, [{ file: "Button.tsx", to: "critical" as const, reason: "r" }])[0].severity).toBe("warning");
+  });
+
+  it("does not enforce a nested file by a bare glob", () => {
+    expect(applyEnforceRules(nested, [{ file: "*.tsx", reason: "r" }])[0].severity).toBe("warning");
+  });
+
+  it("still promotes a root-level file and a folder pattern", () => {
+    const root = [createDrift({ severity: "warning", location: "Button.tsx:3" })];
+    expect(applyPromoteRules(root, [{ file: "*.tsx", to: "critical" as const, reason: "r" }])[0].severity).toBe("critical");
+    expect(applyEnforceRules(nested, [{ file: "src/**", reason: "r" }])[0].severity).toBe("critical");
+  });
+});
+
 describe("applyPromoteRules", () => {
   it("promotes matching drifts by file glob", () => {
     const drifts = [

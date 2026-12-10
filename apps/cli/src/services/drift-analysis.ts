@@ -270,7 +270,7 @@ export function applyIgnoreRules(
   return drifts.filter((d) => {
     // Keep drift if NO rule matches it (rules are OR'd)
     for (const rule of ignoreRules) {
-      if (ruleMatches(d, rule, onWarning)) return false;
+      if (ruleMatches(d, rule, onWarning, { fileNameAnywhere: true })) return false;
     }
     return true;
   });
@@ -320,6 +320,7 @@ function ruleMatches(
   d: DriftSignal,
   rule: DriftRuleFilter,
   onWarning?: (message: string) => void,
+  options: { fileNameAnywhere?: boolean } = {},
 ): boolean {
   const { type, severity, file, component, token, value } = rule;
 
@@ -332,9 +333,16 @@ function ruleMatches(
   if (severity && d.severity !== severity) return false;
 
   if (file) {
-    // Strip line numbers from location (e.g., "Button.tsx:42" → "Button.tsx")
-    const loc = d.source.location.replace(/:\d+$/, "");
-    if (!minimatch(loc, file)) return false;
+    // Strip line (and column) from location: "Button.tsx:42:4" → "Button.tsx"
+    const loc = d.source.location.replace(/(:\d+){1,2}$/, "");
+    // In an ignore rule, a pattern with no folder anywhere in it
+    // (`Button.tsx`, `*.css`) matches by file name in any folder, as in
+    // .gitignore and in the cloud reviewer: PR comments name files without
+    // their folder. Any "/" (also inside braces) keeps the pattern anchored.
+    // Promote and enforce rules stay anchored, so an existing `*.tsx`
+    // enforce rule does not start failing checks on nested files.
+    const matchBase = options.fileNameAnywhere === true && !file.includes("/");
+    if (!minimatch(loc, file, { matchBase })) return false;
   }
 
   if (component) {
