@@ -183,6 +183,62 @@ export function isDesignToken(value: string): boolean {
 }
 
 /**
+ * The file line of a position in `text`, which starts on `firstLine` of the
+ * file. Vue, Svelte and Angular record each template write as "line N" so a
+ * check limited to changed lines can judge every write on its own.
+ */
+export function lineAt(text: string, index: number, firstLine = 1): number {
+  let line = firstLine;
+  for (let i = 0; i < index && i < text.length; i++) if (text.charCodeAt(i) === 10) line++;
+  return line;
+}
+
+/**
+ * Where a value starts in the text a pattern matched. A value ends its match
+ * (`color: #123456`, `color: '#123456'`), so it is its last occurrence, past
+ * any space before it. A value is located by this, not by its property,
+ * which may sit on the line before.
+ */
+export function valueStart(matched: string, value: string): number {
+  const at = Math.max(0, matched.lastIndexOf(value));
+  return at + (value.length - value.trimStart().length);
+}
+
+/**
+ * The element a template style attribute or binding at `at` is written on,
+ * as an id for colour contrast: where its tag opens. A text colour and a
+ * background on one element pair; on sibling elements they do not.
+ */
+export function elementAt(text: string, at: number): string {
+  return `el@${text.lastIndexOf("<", at)}`;
+}
+
+/**
+ * One record per property and value, keeping every element it was set on
+ * and every place it was written: two <span style="color: #123456"> are two
+ * hardcoded values, and a repeat still pairs with its own element's
+ * background.
+ */
+export function groupRepeats(values: HardcodedValue[]): HardcodedValue[] {
+  const seen = new Map<string, HardcodedValue>();
+  return values.filter((h) => {
+    const key = `${h.property}:${h.value}`;
+    const kept = seen.get(key);
+    if (kept) {
+      if (kept.elements?.length || h.elements?.length) {
+        // Before the union below: until now kept.elements are the first place's own.
+        (kept.elementsAt ??= [kept.elements ?? [], ...(kept.alsoAt ?? []).map(() => [])]).push(h.elements ?? []);
+      }
+      if (h.elements?.length) kept.elements = [...new Set([...(kept.elements ?? []), ...h.elements])];
+      (kept.alsoAt ??= []).push(h.location);
+      return false;
+    }
+    seen.set(key, h);
+    return true;
+  });
+}
+
+/**
  * Determine if a CSS value is hardcoded and what type it is.
  * Returns null if the value is a design token or variable.
  *

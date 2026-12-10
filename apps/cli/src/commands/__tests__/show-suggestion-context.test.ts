@@ -178,7 +178,7 @@ describe("computeRichSuggestionContext vendored filtering", () => {
 });
 
 describe("colorValuesIn", async () => {
-  const { colorValuesIn } = await import("../show.js");
+  const { colorValuesIn } = await import("../../services/health-metrics.js");
 
   it("keeps functional colours whole and drops trailing punctuation", () => {
     expect(colorValuesIn(" rgba(0, 0, 0, 0.5), #fff, rgb(255,255,255)")).toEqual([

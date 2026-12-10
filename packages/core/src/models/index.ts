@@ -56,6 +56,8 @@ export {
   normalizeTokenName,
   tokensMatch,
   fixedValueTokens,
+  isDesignValueLiteral,
+  designValueTokens,
   tokenValueKey,
   canonicalColor,
 } from './token.js';
@@ -93,6 +95,9 @@ export {
   createStableDriftId,
   getSeverityWeight,
   getDefaultSeverity,
+  valuesInDrift,
+  countHardcodedValues,
+  countFindings,
   DRIFT_TYPE_LABELS,
   DRIFT_TYPE_DESCRIPTIONS,
   SEVERITY_LABELS,
