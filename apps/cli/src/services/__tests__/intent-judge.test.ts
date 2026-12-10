@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { Component } from "@buoy-design/core";
 import { IntentJudge, formatNotedLine, summarizeNoted } from "../intent-judge.js";
 import { lineOfLocation, withoutDeliberateValues } from "../drift-analysis.js";
+import { SvelteComponentScanner } from "@buoy-design/scanners";
 
 function repo(files: Record<string, string>, message = "initial"): string {
   const dir = mkdtempSync(join(tmpdir(), "buoy-intent-"));
@@ -86,6 +87,92 @@ describe("withoutDeliberateValues", () => {
     // One comment covers the whole line: both values on it are explained.
     expect(judged.metadata.hardcodedValues).toBeUndefined();
     expect(component.metadata.hardcodedValues).toHaveLength(2);
+  });
+
+  it("judges every place a repeated value is written, not just the first", () => {
+    // Two spans set the same colour; only the second is explained.
+    const dir = repo({ "Status.tsx": [
+      "export const Status = () => (<>",
+      "  <span style={{ color: '#123456' }}>Open</span>",
+      "  // brand partner colour, must match their logo",
+      "  <span style={{ color: '#123456' }}>Closed</span>",
+      "  <span style={{ color: '#123456' }}>Held</span>",
+      "</>);",
+    ].join("\n") });
+    const component = (location: string, alsoAt: string[]) => ({
+      id: "c", name: "Status", source: { type: "react", path: "Status.tsx", exportName: "Status" },
+      props: [], variants: [], tokens: [], dependencies: [],
+      metadata: { hardcodedValues: [{ type: "color", value: "#123456", property: "color", location, alsoAt }] },
+    }) as unknown as Component;
+
+    const judged = withoutDeliberateValues(component("line 2", ["line 4", "line 5"]), new IntentJudge(dir, { history: false }));
+    expect(judged.metadata.hardcodedValues).toEqual([
+      { type: "color", value: "#123456", property: "color", location: "line 2", alsoAt: ["line 5"] },
+    ]);
+
+    // --staged with only line 5 changed: the first write is out of scope,
+    // the repeat on line 5 is not, so it stays (it used to go with the first).
+    const staged = new IntentJudge(dir, { history: false, scope: new Map([["Status.tsx", new Set([5])]]) });
+    expect(withoutDeliberateValues(component("line 2", ["line 4", "line 5"]), staged).metadata.hardcodedValues).toEqual([
+      { type: "color", value: "#123456", property: "color", location: "line 5" },
+    ]);
+  });
+
+  it("keeps only the elements of the places left in --staged scope", () => {
+    // CodeRabbit on #49: A's foreground (line 2) is out of scope and B's
+    // (line 4) is in. The kept foreground must not still claim element A,
+    // or contrast pairs it with A's background.
+    const dir = repo({ "Pair.tsx": "a\nb\nc\nd\n" });
+    const component = {
+      id: "c", name: "Pair", source: { type: "react", path: "Pair.tsx", exportName: "Pair" },
+      props: [], variants: [], tokens: [], dependencies: [],
+      metadata: { hardcodedValues: [{
+        type: "color", value: "#777777", property: "color", location: "line 2", alsoAt: ["line 4"],
+        elements: ["el@A", "el@B"], elementsAt: [["el@A"], ["el@B"]],
+      }] },
+    } as unknown as Component;
+    const staged = new IntentJudge(dir, { history: false, scope: new Map([["Pair.tsx", new Set([4])]]) });
+    expect(withoutDeliberateValues(component, staged).metadata.hardcodedValues).toEqual([
+      { type: "color", value: "#777777", property: "color", location: "line 4", elements: ["el@B"] },
+    ]);
+  });
+
+  it("counts only the template writes in --staged scope", async () => {
+    // CodeRabbit on #49: Svelte, Vue and Angular wrote "template" for every
+    // write, so a check of line 5 alone also counted the repeat on line 6.
+    const dir = mkdtempSync(join(tmpdir(), "buoy-svelte-scope-"));
+    writeFileSync(join(dir, "Status.svelte"), [
+      "<script lang=\"ts\">",
+      "  export let open = true;",
+      "</script>",
+      "",
+      "<span style=\"color: #123456\">Open</span>",
+      "<span style=\"color: #123456\">Closed</span>",
+      "",
+    ].join("\n"));
+    const [component] = (await new SvelteComponentScanner({ projectRoot: dir, include: ["*.svelte"] }).scan()).items;
+    const staged = new IntentJudge(dir, { history: false, scope: new Map([["Status.svelte", new Set([5])]]) });
+    const values = withoutDeliberateValues(component!, staged).metadata.hardcodedValues ?? [];
+    expect(values.filter((v) => v.value === "#123456").map((v) => [v.location, v.alsoAt])).toEqual([["line 5", undefined]]);
+  });
+
+  it("keeps a value whose own line is staged when its property is on the line before", async () => {
+    // CodeRabbit on #49: the write read as the property's line (5), so a
+    // check of line 6 alone dropped the new colour.
+    const dir = mkdtempSync(join(tmpdir(), "buoy-svelte-scope-value-"));
+    writeFileSync(join(dir, "Tone.svelte"), [
+      "<script lang=\"ts\">",
+      "  export let tone = 'a';",
+      "</script>",
+      "",
+      "<span style=\"color:",
+      "  #123456\">Open</span>",
+      "",
+    ].join("\n"));
+    const [component] = (await new SvelteComponentScanner({ projectRoot: dir, include: ["*.svelte"] }).scan()).items;
+    const staged = new IntentJudge(dir, { history: false, scope: new Map([["Tone.svelte", new Set([6])]]) });
+    const values = withoutDeliberateValues(component!, staged).metadata.hardcodedValues ?? [];
+    expect(values.map((v) => [v.value, v.location])).toEqual([["#123456", "line 6"]]);
   });
 
   it("parses the location formats scanners write", () => {

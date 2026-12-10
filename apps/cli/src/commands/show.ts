@@ -30,10 +30,12 @@ import {
 import { ScanOrchestrator } from "../scan/orchestrator.js";
 import { describeUnloadedTokenFile } from "../scan/token-reach.js";
 import { DriftAnalysisService } from "../services/drift-analysis.js";
+import { driftHealthCounts } from "../services/health-metrics.js";
 import { classifyCheckInput, runSingleSourceOrRemoteCheck } from "../services/remote-check.js";
 import { saveHistory, getLastScore } from "../services/scan-history.js";
 import { withOptionalCache, type ScanCache } from "@buoy-design/scanners";
 import type { DriftSignal, Severity } from "@buoy-design/core";
+import { countHardcodedValues, designValueTokens } from "@buoy-design/core";
 import { formatUpgradeHint } from "../utils/upgrade-hints.js";
 import { calculateHealthScorePillar, type HealthMetrics, type HealthScoreResult, DriftAggregator } from "@buoy-design/core";
 import type { BuoyConfig } from "../config/schema.js";
@@ -59,43 +61,6 @@ const UTILITY_FRAMEWORK_NAMES = [
 
 // DS libraries that include their own styling systems
 const DS_WITH_STYLING = ["chakra", "mantine", "mui"];
-
-// Known vendored shadcn/ui component filenames
-const VENDORED_SHADCN_FILES = new Set([
-  'dropdown-menu', 'sidebar', 'menubar', 'select', 'sheet',
-  'dialog', 'popover', 'tooltip', 'accordion', 'alert-dialog',
-  'command', 'context-menu', 'navigation-menu', 'hover-card',
-  'radio-group', 'toggle-group', 'tabs', 'scroll-area',
-  'separator', 'slider', 'switch', 'textarea', 'toast',
-  'toaster', 'sonner', 'carousel', 'chart', 'drawer',
-  'input-otp', 'resizable', 'pagination', 'breadcrumb',
-  'collapsible', 'aspect-ratio', 'avatar', 'badge',
-  'calendar', 'card', 'checkbox', 'form', 'input', 'label',
-  'progress', 'skeleton', 'table', 'toggle', 'button',
-]);
-
-function isVendoredShadcnFile(filePath: string): boolean {
-  // Extract basename without extension
-  const basename = (filePath.split('/').pop() || '').replace(/\.(tsx|jsx|ts|js)$/, '');
-  if (!VENDORED_SHADCN_FILES.has(basename)) return false;
-
-  // Match on any UI-related directory path (not just components/ui/)
-  // Catches: src/ui/, src/primitives/, src/ds/components/, src/libs/ui/,
-  // registry/new-york/ui/, packages/ui/src/components/, etc.
-  return /\/(ui|primitives|registry|ds)\b/.test(filePath)
-    || /\/components\//.test(filePath);
-}
-
-function isComponentFile(filePath: string): boolean {
-  const componentExts = ['.tsx', '.jsx', '.vue', '.svelte'];
-  return componentExts.some(ext => filePath.endsWith(ext));
-}
-
-function isLikelyGeneratedFile(filePath: string, issueCount: number): boolean {
-  const filename = filePath.split('/').pop() || '';
-  if (issueCount > 50 && (filename.startsWith('icon') || filename.includes('icons'))) return true;
-  return false;
-}
 
 /** The buoy-snapshot/v1 for the project in the current directory. */
 export async function buildCurrentSnapshot(opts: { useCache?: boolean; onProgress?: (msg: string) => void } = {}) {
@@ -417,6 +382,7 @@ export function createShowCommand(): Command {
               drifts,
               summary: {
                 total: drifts.length,
+                hardcodedValues: countHardcodedValues(drifts),
                 critical: drifts.filter((d: DriftSignal) => d.severity === "critical").length,
                 warning: drifts.filter((d: DriftSignal) => d.severity === "warning").length,
                 info: drifts.filter((d: DriftSignal) => d.severity === "info").length,
@@ -458,6 +424,7 @@ export function createShowCommand(): Command {
               })),
               summary: {
                 totalSignals: aggregated.totalSignals,
+                hardcodedValues: countHardcodedValues(drifts),
                 totalGroups: aggregated.totalGroups,
                 ungroupedCount: aggregated.ungrouped.length,
                 reductionRatio: Math.round(aggregated.reductionRatio * 10) / 10,
@@ -488,6 +455,7 @@ export function createShowCommand(): Command {
             newline();
             const summary = getSummary(drifts);
             keyValue("Components scanned", "n/a (remote/single-file)");
+            keyValue("Hardcoded values", String(countHardcodedValues(drifts)));
             keyValue("Critical", String(summary.critical));
             keyValue("Warning", String(summary.warning));
             keyValue("Info", String(summary.info));
@@ -559,6 +527,7 @@ export function createShowCommand(): Command {
             drifts: result.drifts,
             summary: {
               total: result.drifts.length,
+              hardcodedValues: countHardcodedValues(result.drifts),
               critical: result.drifts.filter((d: DriftSignal) => d.severity === "critical").length,
               warning: result.drifts.filter((d: DriftSignal) => d.severity === "warning").length,
               info: result.drifts.filter((d: DriftSignal) => d.severity === "info").length,
@@ -605,6 +574,7 @@ export function createShowCommand(): Command {
             })),
             summary: {
               totalSignals: aggregated.totalSignals,
+              hardcodedValues: countHardcodedValues(result.drifts),
               totalGroups: aggregated.totalGroups,
               ungroupedCount: aggregated.ungrouped.length,
               reductionRatio: Math.round(aggregated.reductionRatio * 10) / 10,
@@ -632,6 +602,7 @@ export function createShowCommand(): Command {
           newline();
           const summary = getSummary(drifts);
           keyValue("Components scanned", String(sourceComponents.length));
+          keyValue("Hardcoded values", String(countHardcodedValues(drifts)));
           keyValue("Critical", String(summary.critical));
           keyValue("Warning", String(summary.warning));
           keyValue("Info", String(summary.info));
@@ -731,44 +702,12 @@ export function createShowCommand(): Command {
               target: resolvedTarget,
             });
 
-            const drifts = remoteResult.drifts;
-            const richContext = computeRichSuggestionContext(drifts);
-
-            const fileDriftCounts = new Map<string, number>();
-            for (const d of drifts) {
-              if (d.type !== "hardcoded-value") continue;
-              const loc = d.source?.location;
-              if (!loc) continue;
-              const file = loc.split(":")[0];
-              if (file) fileDriftCounts.set(file, (fileDriftCounts.get(file) || 0) + 1);
-            }
-
             healthMetrics = {
+              ...driftHealthCounts(remoteResult.drifts),
               componentCount: remoteResult.componentCount ?? 0,
               tokenCount: remoteResult.tokenCount ?? 0,
-              hardcodedValueCount: drifts.filter(d => d.type === "hardcoded-value").length,
-              unusedTokenCount: drifts.filter(d => d.type === "unused-token").length,
-              namingInconsistencyCount: drifts.filter(d => d.type === "naming-inconsistency").length,
-              criticalCount: drifts.filter(d => d.severity === "critical").length,
-              accessibilityConflictCount: drifts.filter(d => d.type === "accessibility-conflict").length,
-              colorContrastCount: drifts.filter(d => d.type === "color-contrast").length,
               hasUtilityFramework: false,
               hasDesignSystemLibrary: false,
-              totalDriftCount: drifts.length,
-              unusedComponentCount: drifts.filter(d => d.type === "unused-component").length,
-              repeatedPatternCount: drifts.filter(d => d.type === "repeated-pattern").length,
-              orphanedComponentCount: drifts.filter(d => d.type === "orphaned-component").length,
-              semanticMismatchCount: drifts.filter(d => d.type === "semantic-mismatch").length,
-              deprecatedPatternCount: drifts.filter(d => d.type === "deprecated-pattern").length,
-              orphanedTokenCount: drifts.filter(d => d.type === "orphaned-token").length,
-              valueDivergenceCount: drifts.filter(d => d.type === "value-divergence").length,
-              missingDocumentationCount: drifts.filter(d => d.type === "missing-documentation").length,
-              frameworkSprawlCount: drifts.filter(d => d.type === "framework-sprawl").length,
-              highDensityFileCount: [...fileDriftCounts.values()].filter(count => count > 2).length,
-              vendoredDriftCount: richContext.vendoredDriftCount,
-              topHardcodedColor: richContext.topHardcodedColor,
-              worstFile: richContext.worstFile,
-              uniqueSpacingValues: richContext.uniqueSpacingValues,
             };
           } else {
             healthMetrics = discoveredMetrics;
@@ -1812,41 +1751,14 @@ export function createShowCommand(): Command {
         const monorepoInfo = await detectMonorepo(process.cwd());
         const detected = await detectFrameworks(process.cwd(), monorepoInfo ?? undefined);
 
-        const richContext = computeRichSuggestionContext(drifts);
-
-        // Count files with high hardcoded value density
-        const fileDriftCounts = new Map<string, number>();
-        for (const d of drifts) {
-          if (d.type !== "hardcoded-value") continue;
-          const loc = d.source?.location;
-          if (!loc) continue;
-          const file = loc.split(":")[0];
-          if (file) fileDriftCounts.set(file, (fileDriftCounts.get(file) || 0) + 1);
-        }
-        const highDensityFileCount = [...fileDriftCounts.values()].filter(count => count > 2).length;
-
         const healthMetrics: HealthMetrics = {
+          ...driftHealthCounts(drifts),
           componentCount: scanResult.components.length,
-          tokenCount: scanResult.tokens.length,
-          hardcodedValueCount: drifts.filter(d => d.type === "hardcoded-value").length,
-          unusedTokenCount: drifts.filter(d => d.type === "unused-token").length,
-          namingInconsistencyCount: drifts.filter(d => d.type === "naming-inconsistency").length,
-          criticalCount: drifts.filter(d => d.severity === "critical").length,
+          tokenCount: designValueTokens(scanResult.tokens).length,
           hasUtilityFramework: detected.some(f => UTILITY_FRAMEWORK_NAMES.includes(f.name))
             || detected.some(f => DS_WITH_STYLING.includes(f.name)),
           hasDesignSystemLibrary: detected.some(f => DS_LIBRARY_NAMES.includes(f.name)),
-          totalDriftCount: drifts.length,
-          unusedComponentCount: drifts.filter(d => d.type === "unused-component").length,
-          repeatedPatternCount: drifts.filter(d => d.type === "repeated-pattern").length,
-          orphanedComponentCount: drifts.filter(d => d.type === "orphaned-component").length,
-          semanticMismatchCount: drifts.filter(d => d.type === "semantic-mismatch").length,
-          deprecatedPatternCount: drifts.filter(d => d.type === "deprecated-pattern").length,
-          highDensityFileCount,
-          vendoredDriftCount: richContext.vendoredDriftCount,
           notedCount: driftResult.noted.length,
-          topHardcodedColor: richContext.topHardcodedColor,
-          worstFile: richContext.worstFile,
-          uniqueSpacingValues: richContext.uniqueSpacingValues,
           detectedFrameworkNames: detected.map(f => f.name),
         };
         const healthResult = calculateHealthScorePillar(healthMetrics);
@@ -1884,6 +1796,7 @@ export function createShowCommand(): Command {
             ungrouped: aggregated.ungrouped.length,
             summary: {
               totalSignals: aggregated.totalSignals,
+              hardcodedValues: countHardcodedValues(driftResult.drifts),
               totalGroups: aggregated.totalGroups,
               reductionRatio: Math.round(aggregated.reductionRatio * 10) / 10,
               bySeverity: {
@@ -2028,85 +1941,6 @@ function getSetupStatus(cwd: string): Record<string, unknown> {
  * cut `rgba(0, 0, 0, 0.5)` to `rgba(0`; functional colours are normalised to
  * `, ` spacing so the same colour written two ways counts once.
  */
-export function colorValuesIn(text: string): string[] {
-  const matches = text.match(/#[0-9a-f]{3,8}\b|(?:rgba?|hsla?)\([^)]*\)/gi) ?? [];
-  return matches.map((m) => m.startsWith("#") ? m : m.replace(/\s*,\s*/g, ", ").replace(/\(\s+|\s+\)/g, (p) => p.trim()));
-}
-
-/**
- * Extract rich suggestion context from drift signals for better health suggestions.
- */
-function computeRichSuggestionContext(drifts: DriftSignal[]): {
-  topHardcodedColor?: { value: string; count: number };
-  vendoredDriftCount: number;
-  worstFile?: { path: string; issueCount: number };
-  uniqueSpacingValues?: number;
-} {
-  // Extract hardcoded colors from drift messages
-  // Messages follow the pattern: 'Component "X" has N hardcoded colors: #fff, #000, #333'
-  const colorCounts = new Map<string, number>();
-  for (const d of drifts) {
-    if (d.type !== "hardcoded-value") continue;
-    if (!d.message.includes("color")) continue;
-
-    // Extract color values from the message after the colon
-    const colonIdx = d.message.lastIndexOf(":");
-    if (colonIdx === -1) continue;
-    for (const c of colorValuesIn(d.message.slice(colonIdx + 1))) {
-      colorCounts.set(c, (colorCounts.get(c) || 0) + 1);
-    }
-  }
-  const topColorEntry = [...colorCounts.entries()].sort((a, b) => b[1] - a[1])[0];
-  const topHardcodedColor = topColorEntry
-    ? { value: topColorEntry[0], count: topColorEntry[1] }
-    : undefined;
-
-  // Find file with most drift issues, separating vendored shadcn files
-  let vendoredDriftCount = 0;
-  const userFileCounts = new Map<string, number>();
-  for (const d of drifts) {
-    const loc = d.source?.location;
-    if (!loc) continue;
-    const file = loc.split(":")[0];
-    if (!file) continue;
-
-    // Filter vendored files for ALL drift types (not just hardcoded-value)
-    if (isVendoredShadcnFile(file)) {
-      if (d.type === "hardcoded-value") vendoredDriftCount++;
-      continue;
-    }
-
-    if (isComponentFile(file)) {
-      userFileCounts.set(file, (userFileCounts.get(file) || 0) + 1);
-    }
-  }
-
-  const worstFileEntry = [...userFileCounts.entries()]
-    .filter(([file, count]) => !isLikelyGeneratedFile(file, count))
-    .sort((a, b) => b[1] - a[1])[0];
-  const worstFile = worstFileEntry
-    ? { path: worstFileEntry[0], issueCount: worstFileEntry[1] }
-    : undefined;
-
-  // Count unique spacing values from hardcoded-value messages about size/spacing
-  const spacingValues = new Set<string>();
-  for (const d of drifts) {
-    if (d.type !== "hardcoded-value") continue;
-    if (!d.message.includes("size value")) continue;
-
-    const colonIdx = d.message.lastIndexOf(":");
-    if (colonIdx === -1) continue;
-    const valuesStr = d.message.slice(colonIdx + 1).trim();
-    const values = valuesStr.split(",").map(v => v.trim()).filter(v => v.length > 0);
-    for (const v of values) {
-      spacingValues.add(v);
-    }
-  }
-  const uniqueSpacingValues = spacingValues.size > 0 ? spacingValues.size : undefined;
-
-  return { topHardcodedColor, worstFile, uniqueSpacingValues, vendoredDriftCount };
-}
-
 function getSummary(drifts: DriftSignal[]): {
   critical: number;
   warning: number;
@@ -2156,12 +1990,6 @@ export async function gatherHealthMetrics(
   const { scanResult, driftResult } = result;
   const drifts = driftResult.drifts;
 
-  // Count drift types
-  const hardcodedValueCount = drifts.filter(d => d.type === "hardcoded-value").length;
-  const unusedTokenCount = drifts.filter(d => d.type === "unused-token").length;
-  const namingInconsistencyCount = drifts.filter(d => d.type === "naming-inconsistency").length;
-  const criticalCount = drifts.filter(d => d.severity === "critical").length;
-
   // Detect framework context
   const monorepoInfo = await detectMonorepo(cwd);
   const detected = await detectFrameworks(cwd, monorepoInfo ?? undefined);
@@ -2169,58 +1997,15 @@ export async function gatherHealthMetrics(
     || detected.some(f => DS_WITH_STYLING.includes(f.name));
   const hasDesignSystemLibrary = detected.some(f => DS_LIBRARY_NAMES.includes(f.name));
 
-  // Compute rich suggestion context
-  const richContext = computeRichSuggestionContext(drifts);
-
-  // Count files with high hardcoded value density
-  const fileDriftCounts = new Map<string, number>();
-  for (const d of drifts) {
-    if (d.type !== "hardcoded-value") continue;
-    const loc = d.source?.location;
-    if (!loc) continue;
-    const file = loc.split(":")[0];
-    if (file) fileDriftCounts.set(file, (fileDriftCounts.get(file) || 0) + 1);
-  }
-  const highDensityFileCount = [...fileDriftCounts.values()].filter(count => count > 2).length;
-
   const metrics: HealthMetrics = {
+    ...driftHealthCounts(drifts),
     componentCount: scanResult.components.length,
-    tokenCount: scanResult.tokens.length,
-    hardcodedValueCount,
-    unusedTokenCount,
-    namingInconsistencyCount,
-    criticalCount,
-    accessibilityConflictCount: drifts.filter(d => d.type === "accessibility-conflict").length,
-    colorContrastCount: drifts.filter(d => d.type === "color-contrast").length,
+    tokenCount: designValueTokens(scanResult.tokens).length,
     hasUtilityFramework,
     hasDesignSystemLibrary,
-    totalDriftCount: drifts.length,
-    unusedComponentCount: drifts.filter(d => d.type === "unused-component").length,
-    repeatedPatternCount: drifts.filter(d => d.type === "repeated-pattern").length,
-    orphanedComponentCount: drifts.filter(d => d.type === "orphaned-component").length,
-    semanticMismatchCount: drifts.filter(d => d.type === "semantic-mismatch").length,
-    deprecatedPatternCount: drifts.filter(d => d.type === "deprecated-pattern").length,
-    orphanedTokenCount: drifts.filter(d => d.type === "orphaned-token").length,
-    valueDivergenceCount: drifts.filter(d => d.type === "value-divergence").length,
-    missingDocumentationCount: drifts.filter(d => d.type === "missing-documentation").length,
-    frameworkSprawlCount: drifts.filter(d => d.type === "framework-sprawl").length,
-    highDensityFileCount,
-    vendoredDriftCount: richContext.vendoredDriftCount,
-          notedCount: driftResult.noted.length,
-    topHardcodedColor: richContext.topHardcodedColor,
-    worstFile: richContext.worstFile,
-    uniqueSpacingValues: richContext.uniqueSpacingValues,
+    notedCount: driftResult.noted.length,
     detectedFrameworkNames: detected.map(f => f.name),
   };
-
-  // Development sanity check: totalDriftCount should equal drifts array length
-  if (process.env.BUOY_DEBUG) {
-    const expectedTotal = drifts.length;
-    const reportedTotal = metrics.totalDriftCount ?? 0;
-    if (reportedTotal !== expectedTotal) {
-      console.error(`[buoy debug] Drift count mismatch: metrics.totalDriftCount=${reportedTotal} but drifts.length=${expectedTotal}`);
-    }
-  }
 
   return metrics;
 }

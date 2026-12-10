@@ -8,7 +8,7 @@ import {
   createScannerSignalCollector,
   type ScannerSignalCollector,
 } from "../signals/scanner-integration.js";
-import { getHardcodedValueType } from "../patterns/index.js";
+import { elementAt, getHardcodedValueType, groupRepeats, lineAt, valueStart } from "../patterns/index.js";
 
 /** Extended PropDefinition with deprecated field for Angular scanner */
 interface ExtendedPropDefinition extends PropDefinition {
@@ -261,7 +261,7 @@ export class AngularComponentScanner extends SignalAwareScanner<
     const hostDirectives = this.extractHostDirectives(decorator, sourceFile);
 
     // Extract hardcoded values from template
-    const hardcodedValues = this.extractHardcodedValuesFromTemplate(decorator, signalCollector);
+    const hardcodedValues = this.extractHardcodedValuesFromTemplate(decorator, sourceFile, signalCollector);
 
     const allProps = [...props, ...metadataInputs, ...outputs, ...metadataOutputs, ...modelSignals, ...signalQueries];
 
@@ -1241,12 +1241,15 @@ export class AngularComponentScanner extends SignalAwareScanner<
    */
   private extractHardcodedValuesFromTemplate(
     decorator: ts.Decorator,
+    sourceFile: ts.SourceFile,
     signalCollector?: ScannerSignalCollector,
   ): HardcodedValue[] {
     const hardcoded: HardcodedValue[] = [];
 
     // Extract template string from decorator
     let templateContent: string | null = null;
+    // The .ts file line the inline template starts on, for each write's line.
+    let templateLine = 1;
 
     if (ts.isCallExpression(decorator.expression)) {
       const args = decorator.expression.arguments;
@@ -1260,6 +1263,7 @@ export class AngularComponentScanner extends SignalAwareScanner<
             ts.isStringLiteral(prop.initializer)
           ) {
             templateContent = prop.initializer.text;
+            templateLine = sourceFile.getLineAndCharacterOfPosition(prop.initializer.getStart(sourceFile)).line + 1;
             break;
           }
         }
@@ -1267,12 +1271,15 @@ export class AngularComponentScanner extends SignalAwareScanner<
     }
 
     if (!templateContent) return hardcoded;
+    const template = templateContent;
+    const lineOf = (at: number) => lineAt(template, at, templateLine);
 
     // Pattern 1: Inline style attribute: style="color: #FF0000; padding: 16px"
-    const inlineStyleRegex = /style="([^"]+)"/g;
+    const inlineStyleRegex = /(?<![:\w-])style\s*=\s*"([^"]+)"/g;
     let match;
     while ((match = inlineStyleRegex.exec(templateContent)) !== null) {
       const styleContent = match[1];
+      const element = elementAt(template, match.index);
       if (styleContent) {
         // Parse CSS properties
         const propertyRegex = /([a-z-]+)\s*:\s*([^;]+)/g;
@@ -1283,14 +1290,16 @@ export class AngularComponentScanner extends SignalAwareScanner<
             const trimmedValue = value.trim();
             const hardcodedType = getHardcodedValueType(property, trimmedValue);
             if (hardcodedType) {
+              const line = lineOf(match.index + match[0].indexOf(styleContent) + propMatch.index + valueStart(propMatch[0], value));
               hardcoded.push({
                 type: hardcodedType,
                 value: trimmedValue,
                 property,
-                location: "template",
+                location: `line ${line}`,
+                elements: [element],
               });
               // Emit signal for hardcoded value
-              signalCollector?.collectFromValue(trimmedValue, property, 1);
+              signalCollector?.collectFromValue(trimmedValue, property, line);
             }
           }
         }
@@ -1298,9 +1307,10 @@ export class AngularComponentScanner extends SignalAwareScanner<
     }
 
     // Pattern 2: Angular style binding: [style]="{ color: '#FF0000', padding: '16px' }"
-    const styleBindingRegex = /\[style\]="?\{([^}]+)\}"?/g;
+    const styleBindingRegex = /\[style\]\s*=\s*"?\{([^}]+)\}"?/g;
     while ((match = styleBindingRegex.exec(templateContent)) !== null) {
       const bindingContent = match[1];
+      const element = elementAt(template, match.index);
       if (bindingContent) {
         // Parse object properties: color: '#FF0000', padding: '16px'
         const propRegex = /([a-zA-Z-]+)\s*:\s*['"]([^'"]+)['"]/g;
@@ -1310,14 +1320,16 @@ export class AngularComponentScanner extends SignalAwareScanner<
           if (property && value) {
             const hardcodedType = getHardcodedValueType(property, value);
             if (hardcodedType) {
+              const line = lineOf(match.index + match[0].indexOf(bindingContent) + propMatch.index + valueStart(propMatch[0], value));
               hardcoded.push({
                 type: hardcodedType,
                 value,
                 property,
-                location: "template",
+                location: `line ${line}`,
+                elements: [element],
               });
               // Emit signal for hardcoded value
-              signalCollector?.collectFromValue(value, property, 1);
+              signalCollector?.collectFromValue(value, property, line);
             }
           }
         }
@@ -1325,9 +1337,10 @@ export class AngularComponentScanner extends SignalAwareScanner<
     }
 
     // Pattern 3: Angular ngStyle directive: [ngStyle]="{ 'background-color': '#FF0000' }"
-    const ngStyleRegex = /\[ngStyle\]="?\{([^}]+)\}"?/g;
+    const ngStyleRegex = /\[ngStyle\]\s*=\s*"?\{([^}]+)\}"?/g;
     while ((match = ngStyleRegex.exec(templateContent)) !== null) {
       const bindingContent = match[1];
+      const element = elementAt(template, match.index);
       if (bindingContent) {
         // Parse object properties: 'background-color': '#FF0000'
         const propRegex = /['"]([a-zA-Z-]+)['"]\s*:\s*['"]([^'"]+)['"]/g;
@@ -1337,28 +1350,24 @@ export class AngularComponentScanner extends SignalAwareScanner<
           if (property && value) {
             const hardcodedType = getHardcodedValueType(property, value);
             if (hardcodedType) {
+              const line = lineOf(match.index + match[0].indexOf(bindingContent) + propMatch.index + valueStart(propMatch[0], value));
               hardcoded.push({
                 type: hardcodedType,
                 value,
                 property,
-                location: "template",
+                location: `line ${line}`,
+                elements: [element],
               });
               // Emit signal for hardcoded value
-              signalCollector?.collectFromValue(value, property, 1);
+              signalCollector?.collectFromValue(value, property, line);
             }
           }
         }
       }
     }
 
-    // Deduplicate by property:value
-    const seen = new Set<string>();
-    return hardcoded.filter((h) => {
-      const key = `${h.property}:${h.value}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    // One record per property and value, with every element and place.
+    return groupRepeats(hardcoded);
   }
 
   /**

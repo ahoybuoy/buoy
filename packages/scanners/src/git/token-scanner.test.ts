@@ -830,6 +830,34 @@ describe("TokenScanner", () => {
       expect(spacingTokens.length).toBe(2);
     });
 
+    it("marks members that name a choice; values and generated token names stay design tokens", async () => {
+      // CodeRabbit on #49: `type Status` in types.ts made two "tokens".
+      vol.fromJSON({
+        "/project/types/all.ts": `
+          export type Status = 'open' | 'closed';
+          export type SpacingSize = '4px' | '8px';
+        `,
+        "/project/generated/token.gen.ts": `export type Token = "colors.gray.50" | "spacing.1";`,
+      });
+
+      const scanner = new TokenScanner({
+        projectRoot: "/project",
+        files: ["types/**/*.ts", "generated/**/*.ts"],
+      });
+
+      const result = await scanner.scan();
+
+      const nameOnly = Object.fromEntries(result.items.map((t) => [t.name, t.metadata.nameOnly ?? false]));
+      expect(nameOnly).toEqual({
+        open: true,
+        closed: true,
+        "4px": false,
+        "8px": false,
+        "colors.gray.50": false,
+        "spacing.1": false,
+      });
+    });
+
     it("supports double-quoted strings", async () => {
       vol.fromJSON({
         "/project/types/quoted.ts": `

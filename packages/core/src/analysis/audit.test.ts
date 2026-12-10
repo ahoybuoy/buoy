@@ -10,6 +10,7 @@ import {
   type AuditValue,
   type HealthMetrics,
 } from './audit.js';
+import { designValueTokens, type DesignToken } from '../models/token.js';
 import { DriftTypeSchema } from '../models/drift.js';
 
 // Helper to create extracted values
@@ -694,6 +695,35 @@ describe('calculateHealthScorePillar', () => {
       )).toBe(true);
     });
 
+    it('severe tier: does not tell a repo with tokens to create a token file', () => {
+      // Lambgoat (plain CSS, tokens.css) has 188 tokens and 368 literals in 54 views.
+      const result = calculateHealthScorePillar(makeMetrics({
+        componentCount: 54,
+        tokenCount: 188,
+        hardcodedValueCount: 368,
+      }));
+      const s = result.suggestions[0]!;
+      expect(s).toMatch(/^368 hardcoded values .* high density/);
+      expect(s).not.toContain('Create a design token file');
+      expect(s).toContain('You already define 188 tokens');
+    });
+
+    it('severe tier: union members that are names are not tokens to use', () => {
+      // types.ts: `type Status = 'open' | 'closed'` is read as two tokens by
+      // its type name; neither holds a value a literal could use, so a repo
+      // with no other tokens is told to create a token file.
+      const member = (name: string, nameOnly?: true) =>
+        ({ name, metadata: nameOnly ? { nameOnly } : {} }) as Pick<DesignToken, 'name' | 'metadata'>;
+      const tokens = [member('open', true), member('closed', true)];
+      const result = calculateHealthScorePillar(makeMetrics({
+        componentCount: 20, tokenCount: designValueTokens(tokens).length, hardcodedValueCount: 60,
+      }));
+      expect(result.suggestions[0]).toContain('Create a design token file');
+      expect(result.suggestions[0]).not.toContain('You already define');
+      // A union of values and a CSS token still count.
+      expect(designValueTokens([member('4px'), member('--color-brand'), ...tokens])).toHaveLength(2);
+    });
+
     it('moderate tier: Tailwind + shadcn advice uses cn() utility', () => {
       const result = calculateHealthScorePillar(makeMetrics({
         componentCount: 20,
@@ -718,6 +748,18 @@ describe('calculateHealthScorePillar', () => {
         hardcodedValueCount: 3, // density 0.03 → low
       }));
       expect(result.suggestions.some(s => s.includes('Nearly there'))).toBe(true);
+    });
+
+    it('does not say "nearly there" once Value Discipline has lost most of its points', () => {
+      // formbricks with values counted: 77 user values in 382 components (density 0.2),
+      // Value Discipline 20/60. The old 0.3 band read "Nearly there — just 77 left".
+      const result = calculateHealthScorePillar(makeMetrics({
+        componentCount: 382,
+        hardcodedValueCount: 77,
+      }));
+      expect(result.pillars.valueDiscipline.score).toBe(20);
+      expect(result.suggestions[0]).toMatch(/^77 hardcoded values to extract/);
+      expect(result.suggestions.join('\n')).not.toContain('Nearly there');
     });
 
     it('low tier: includes worst file when it has multiple issues', () => {

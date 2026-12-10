@@ -15,7 +15,7 @@ import type {
   CssTokenSource,
   TypeScriptTokenSource,
 } from "@buoy-design/core";
-import { createTokenId, isVendoredPath, tokenValueKey } from "@buoy-design/core";
+import { createTokenId, isDesignValueLiteral, isVendoredPath, tokenValueKey } from "@buoy-design/core";
 import { glob } from "glob";
 import { readFile } from "fs/promises";
 import { relative, extname } from "path";
@@ -1117,6 +1117,11 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
         };
 
         const tokenValue = this.parseTokenValue(category, value);
+        // A hand-written union is read by its type name, so its members
+        // are often names for a choice ('open', 'primary', 'sm'), not
+        // values. Those stay in the scan but are not counted as design
+        // tokens. A generated token list names real tokens.
+        const nameOnly = !isGeneratedFile && !isDesignValueLiteral(value);
 
         tokens.push({
           id: createTokenId(source, value),
@@ -1130,6 +1135,7 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
             description: isGeneratedFile
               ? `Generated token from ${typeName}`
               : `Value from ${typeName} union type`,
+            ...(nameOnly ? { nameOnly } : {}),
           },
           scannedAt: new Date(),
         });

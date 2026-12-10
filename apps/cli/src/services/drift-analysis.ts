@@ -20,7 +20,7 @@ import type { BuoyConfig } from "../config/schema.js";
 import { ScanOrchestrator } from "../scan/orchestrator.js";
 import { consolidateRepeatedPatterns } from "./repeated-patterns.js";
 import { checkStylesheets, stylesheetIssuesToDrifts } from "./stylesheet-drift.js";
-import { getSeverityWeight, classifyFileContext, findStringLiterals, type ExemptFileContext, type NotedValue } from "@buoy-design/core";
+import { getSeverityWeight, classifyFileContext, countHardcodedValues, designValueTokens, findStringLiterals, type ExemptFileContext, type NotedValue } from "@buoy-design/core";
 import { IntentJudge } from "./intent-judge.js";
 import { readFileSync } from "fs";
 import {
@@ -79,11 +79,33 @@ export function withoutDeliberateValues(component: Component, judge: IntentJudge
   const values = component.metadata.hardcodedValues;
   const path = "path" in component.source ? component.source.path : undefined;
   if (!values?.length || !path) return component;
-  const kept = values.filter((v) => {
-    const line = lineOfLocation(v.location);
-    return line === null || !judge.skip(path, line, { property: v.property, value: v.value });
+  // Judge every place the value is written: the first and each repeat
+  // (alsoAt). A repeat can be explained, or the only one in --staged scope.
+  let changed = false;
+  const kept = values.flatMap((v) => {
+    const written = [v.location, ...(v.alsoAt ?? [])];
+    const counted = written.flatMap((location, i) => {
+      const line = lineOfLocation(location);
+      return line === null || !judge.skip(path, line, { property: v.property, value: v.value }) ? [i] : [];
+    });
+    if (counted.length === written.length) return [v];
+    changed = true;
+    if (counted.length === 0) return [];
+    const [location, ...alsoAt] = counted.map((i) => written[i]!) as [string, ...string[]];
+    const { alsoAt: _previous, elements, elementsAt, ...rest } = v;
+    // Keep only the elements of the places left, so contrast cannot pair a
+    // kept foreground with the background of an element whose write was dropped.
+    const keptAt = elementsAt ? counted.map((i) => elementsAt[i] ?? []) : undefined;
+    const keptElements = keptAt ? [...new Set(keptAt.flat())] : elements;
+    return [{
+      ...rest,
+      location,
+      ...(keptElements?.length ? { elements: keptElements } : {}),
+      ...(alsoAt.length ? { alsoAt } : {}),
+      ...(alsoAt.length && keptAt ? { elementsAt: keptAt } : {}),
+    }];
   });
-  if (kept.length === values.length) return component;
+  if (!changed) return component;
   return { ...component, metadata: { ...component.metadata, hardcodedValues: kept.length ? kept : undefined } };
 }
 
@@ -144,7 +166,7 @@ export interface DriftAnalysisResult {
   drifts: DriftSignal[];
   /** Components that were scanned */
   components: Component[];
-  /** Number of tokens found during scan */
+  /** Design tokens found during the scan (designValueTokens: not union members that only name a choice) */
   tokenCount: number;
   /** Tokens found during the scan, used by safe-fix workflows. */
   tokens: DesignToken[];
@@ -160,6 +182,8 @@ export interface DriftAnalysisResult {
   /** Summary counts by severity */
   summary: {
     total: number;
+    /** Hardcoded values, one per occurrence; `total` counts signals. */
+    hardcodedValues: number;
     critical: number;
     warning: number;
     info: number;
@@ -181,12 +205,15 @@ const SEVERITY_ORDER: Record<Severity, number> = {
  */
 export function calculateDriftSummary(drifts: DriftSignal[]): {
   total: number;
+  /** Hardcoded values, one per occurrence; `total` counts signals, which group a file's values. */
+  hardcodedValues: number;
   critical: number;
   warning: number;
   info: number;
 } {
   return {
     total: drifts.length,
+    hardcodedValues: countHardcodedValues(drifts),
     critical: drifts.filter((d) => d.severity === "critical").length,
     warning: drifts.filter((d) => d.severity === "warning").length,
     info: drifts.filter((d) => d.severity === "info").length,
@@ -243,7 +270,7 @@ export function applyIgnoreRules(
   return drifts.filter((d) => {
     // Keep drift if NO rule matches it (rules are OR'd)
     for (const rule of ignoreRules) {
-      if (ruleMatches(d, rule, onWarning)) return false;
+      if (ruleMatches(d, rule, onWarning, { fileNameAnywhere: true })) return false;
     }
     return true;
   });
@@ -293,6 +320,7 @@ function ruleMatches(
   d: DriftSignal,
   rule: DriftRuleFilter,
   onWarning?: (message: string) => void,
+  options: { fileNameAnywhere?: boolean } = {},
 ): boolean {
   const { type, severity, file, component, token, value } = rule;
 
@@ -305,9 +333,16 @@ function ruleMatches(
   if (severity && d.severity !== severity) return false;
 
   if (file) {
-    // Strip line numbers from location (e.g., "Button.tsx:42" → "Button.tsx")
-    const loc = d.source.location.replace(/:\d+$/, "");
-    if (!minimatch(loc, file)) return false;
+    // Strip line (and column) from location: "Button.tsx:42:4" → "Button.tsx"
+    const loc = d.source.location.replace(/(:\d+){1,2}$/, "");
+    // In an ignore rule, a pattern with no folder anywhere in it
+    // (`Button.tsx`, `*.css`) matches by file name in any folder, as in
+    // .gitignore and in the cloud reviewer: PR comments name files without
+    // their folder. Any "/" (also inside braces) keeps the pattern anchored.
+    // Promote and enforce rules stay anchored, so an existing `*.tsx`
+    // enforce rule does not start failing checks on nested files.
+    const matchBase = options.fileNameAnywhere === true && !file.includes("/");
+    if (!minimatch(loc, file, { matchBase })) return false;
   }
 
   if (component) {
@@ -812,7 +847,9 @@ export class DriftAnalysisService {
     if (projectInfo.designSystem) {
       detectedNames.add(projectInfo.designSystem.type.toLowerCase());
     }
-    const userTokens = scannedTokens.filter(
+    // Union members that name a choice ('open' in `type Status`) are not
+    // tokens anyone references; "never used" would be noise.
+    const userTokens = designValueTokens(scannedTokens).filter(
       (t) => !isFrameworkInternalToken(t.name, detectedNames),
     );
 
@@ -835,7 +872,9 @@ export class DriftAnalysisService {
       await import("./source-classifier.js");
     const canonicalPatterns = this.config.sources.tokens?.canonical ?? [];
     const classifiedComponents = classifyComponents(components);
-    const classifiedTokens = classifyTokens(scannedTokens, canonicalPatterns);
+    // Name-only union members hold no value to compare: as orphans they
+    // would cut token health for tokens no count includes.
+    const classifiedTokens = classifyTokens(designValueTokens(scannedTokens), canonicalPatterns);
 
     if (
       classifiedComponents.canonical.length > 0 &&
@@ -872,6 +911,10 @@ export class DriftAnalysisService {
       }
     }
 
+    // Compared only when the code holds a value token. With none (no code
+    // tokens at all, or only name-only union members) there is no
+    // implementation to compare with: every canonical token would read "not
+    // implemented", though the code may use the canonical file itself.
     if (
       classifiedTokens.canonical.length > 0 &&
       classifiedTokens.code.length > 0
@@ -1075,7 +1118,7 @@ export class DriftAnalysisService {
     return {
       drifts,
       components,
-      tokenCount: scannedTokens.length,
+      tokenCount: designValueTokens(scannedTokens).length,
       tokens: scannedTokens,
       unloadedTokenFiles: unloadedTokenFiles ?? [],
       ignoredCount,

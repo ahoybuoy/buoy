@@ -34,7 +34,7 @@ import {
 import { ScanOrchestrator } from "../scan/orchestrator.js";
 import { committedColorFiles, countBySeverity, formatCheckReport } from "../services/check-report.js";
 import { isCheckedStylesheet } from "../services/stylesheet-drift.js";
-import { calculateHealthScorePillar } from "@buoy-design/core";
+import { calculateHealthScorePillar, designValueTokens } from "@buoy-design/core";
 import { gatherHealthMetrics } from "./show.js";
 
 /**
@@ -74,7 +74,7 @@ function generateFixSnippet(
 export function formatAiFeedback(
   drifts: DriftSignal[],
   exitCode: number,
-  summary: { critical: number; warning: number; info: number; total: number },
+  summary: { critical: number; warning: number; info: number; total: number; hardcodedValues?: number },
 ): string {
   const issues = drifts.map((drift) => {
     const location = drift.source.location || "";
@@ -117,6 +117,7 @@ export function formatAiFeedback(
     issues,
     summary: {
       total: summary.total,
+      ...(summary.hardcodedValues !== undefined ? { hardcodedValues: summary.hardcodedValues } : {}),
       critical: summary.critical,
       warning: summary.warning,
       info: summary.info,
@@ -631,7 +632,7 @@ export function createCheckCommand(): Command {
               })),
               sources: [], // TODO: detect intent sources
               driftSignals,
-              maturityScore: calculateMaturityScore(scanResults.tokens.length, drifts.length),
+              maturityScore: calculateMaturityScore(designValueTokens(scanResults.tokens).length, drifts.length),
             };
 
             const reportResult = await submitScanReport(reportInput);

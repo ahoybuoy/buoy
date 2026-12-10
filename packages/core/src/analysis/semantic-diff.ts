@@ -115,6 +115,11 @@ export interface FrameworkInfo {
 /** A token suggestion counts as a fix only at an exact (normalised) value match. */
 const EXACT_MATCH = 0.999;
 
+/** One affectedFiles entry per place a value is written, repeats included. */
+function occurrences(h: { property: string; value: string; location: string; alsoAt?: string[] }): string[] {
+  return [h.location, ...(h.alsoAt ?? [])].map((location) => `${h.property}: ${h.value} (${location})`);
+}
+
 type ValueEntry = NonNullable<DriftSignal["details"]["values"]>[number];
 
 /**
@@ -125,6 +130,11 @@ type ValueEntry = NonNullable<DriftSignal["details"]["values"]>[number];
 function valueEntry(h: HardcodedValue, token: string | undefined): ValueEntry {
   const line = locationLine(h.location);
   return { ...(line !== undefined ? { line } : {}), property: h.property, value: h.value, ...(token ? { token } : {}) };
+}
+
+/** valueEntry for every place the value is written, as `occurrences` counts them. */
+function valueEntries(h: HardcodedValue, token: string | undefined): ValueEntry[] {
+  return [h.location, ...(h.alsoAt ?? [])].map((location) => valueEntry({ ...h, location }, token));
 }
 
 export class SemanticDiffEngine {
@@ -632,8 +642,11 @@ export class SemanticDiffEngine {
     const hardcoded = component.metadata.hardcodedValues!.filter((h) => isDesignDeclaration(h.property, h.value));
     if (hardcoded.length === 0) return drifts;
 
-    const colorCount = hardcoded.filter((h) => h.type === "color").length;
-    const spacingCount = hardcoded.filter((h) => h.type === "spacing" || h.type === "fontSize").length;
+    // Counted per place written (a repeat in alsoAt is a value of its own),
+    // the same unit as affectedFiles and countHardcodedValues.
+    const written = (h: (typeof hardcoded)[number]) => 1 + (h.alsoAt?.length ?? 0);
+    const colorCount = hardcoded.filter((h) => h.type === "color").reduce((n, h) => n + written(h), 0);
+    const spacingCount = hardcoded.filter((h) => h.type === "spacing" || h.type === "fontSize").reduce((n, h) => n + written(h), 0);
 
     const tokensLookedUp = options.availableTokens != null;
     const tokenSuggestions = tokensLookedUp
@@ -655,7 +668,7 @@ export class SemanticDiffEngine {
         const exact = best && best.confidence >= EXACT_MATCH ? best.suggestedToken : undefined;
         if (exact) tokenReplacements.push(`${cv.value} → ${exact}`);
         else if (best && best.confidence >= 0.9) nearMisses.push(`${cv.value} is close to ${best.suggestedToken} but not the same value`);
-        values.push(valueEntry(cv, exact));
+        values.push(...valueEntries(cv, exact));
       }
 
       suggestions.push(
@@ -675,7 +688,7 @@ export class SemanticDiffEngine {
         message: `Component "${component.name}" has ${colorCount} hardcoded color${colorCount > 1 ? "s" : ""}: ${colorValues.map((h) => h.value).join(", ")}`,
         details: {
           suggestions,
-          affectedFiles: colorValues.map((h) => `${h.property}: ${h.value} (${h.location})`),
+          affectedFiles: colorValues.flatMap(occurrences),
           tokenSuggestions: tokenReplacements.length > 0 ? tokenReplacements : undefined,
           values,
         },
@@ -696,7 +709,7 @@ export class SemanticDiffEngine {
         const exact = best && best.confidence >= EXACT_MATCH ? best.suggestedToken : undefined;
         if (exact) tokenReplacements.push(`${sv.value} → ${exact}`);
         else if (best && best.confidence >= 0.9) nearMisses.push(`${sv.value} is close to ${best.suggestedToken} but not the same value`);
-        values.push(valueEntry(sv, exact));
+        values.push(...valueEntries(sv, exact));
       }
 
       suggestions.push(
@@ -716,7 +729,7 @@ export class SemanticDiffEngine {
         message: `Component "${component.name}" has ${spacingCount} hardcoded size value${spacingCount > 1 ? "s" : ""}: ${spacingValues.map((h) => h.value).join(", ")}`,
         details: {
           suggestions,
-          affectedFiles: spacingValues.map((h) => `${h.property}: ${h.value} (${h.location})`),
+          affectedFiles: spacingValues.flatMap(occurrences),
           tokenSuggestions: tokenReplacements.length > 0 ? tokenReplacements : undefined,
           values,
         },

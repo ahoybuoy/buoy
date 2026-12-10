@@ -46,9 +46,12 @@ export interface AuditReport {
 export interface HealthMetrics {
   /** Total components found in codebase */
   componentCount: number;
-  /** Total design tokens defined */
+  /**
+   * Design tokens defined (designValueTokens): union members that only name
+   * a choice, like `type Status = 'open' | 'closed'`, are not counted.
+   */
   tokenCount: number;
-  /** Number of hardcoded-value drift signals */
+  /** Hardcoded values, one per occurrence (not per drift signal; see countHardcodedValues) */
   hardcodedValueCount: number;
   /** Number of unused-token drift signals */
   unusedTokenCount: number;
@@ -66,7 +69,7 @@ export interface HealthMetrics {
   hasUtilityFramework: boolean;
   /** Whether a design system library (MUI, Chakra, shadcn, etc.) is detected */
   hasDesignSystemLibrary: boolean;
-  /** Total drift signals of ALL types (hardcoded-value, naming-inconsistency, repeated-pattern, etc.) */
+  /** Findings of ALL types: each hardcoded value once, every other drift signal once (countFindings) */
   totalDriftCount?: number;
   /** Number of unused-component drift signals (dead code) */
   unusedComponentCount?: number;
@@ -88,7 +91,7 @@ export interface HealthMetrics {
   frameworkSprawlCount?: number;
   /** Number of files with >2 hardcoded values (severe maintenance burden) */
   highDensityFileCount?: number;
-  /** Number of drift signals from vendored/template components (e.g., shadcn/ui) */
+  /** Hardcoded values in vendored/template components (e.g., shadcn/ui) */
   vendoredDriftCount?: number;
   /** Most common hardcoded color (for suggestions) */
   topHardcodedColor?: { value: string; count: number };
@@ -378,6 +381,13 @@ export const MIN_SCORABLE_COMPONENTS = 5;
 /** Hardcoded design values per component at which Value Discipline reaches 0. */
 export const VALUE_DENSITY_FLOOR = 0.3;
 
+/**
+ * Values per component up to which "nearly there" is true: Value Discipline
+ * still holds 50 of 60 points. The band used to run to 0.3, where the pillar
+ * is already empty, so a repo scoring 60 read "Nearly there — just 77 left".
+ */
+const LOW_DENSITY = 0.05;
+
 export function calculateHealthScorePillar(
   metrics: HealthMetrics,
   options: { minComponents?: number } = {},
@@ -448,10 +458,13 @@ export function calculateHealthScorePillar(
         suggestion += '. Add values to your Tailwind theme config instead of using arbitrary values';
       } else if (hasMui) {
         suggestion += '. Use the `sx` prop or `theme.palette` instead of inline colors';
+      } else if (metrics.tokenCount > 0) {
+        // The repo already has tokens; telling it to create a token file is false.
+        suggestion += `. You already define ${metrics.tokenCount} token${metrics.tokenCount === 1 ? '' : 's'}: use them where the value matches and add tokens for the rest`;
       } else {
         suggestion += '. Create a design token file (e.g., tokens.css with CSS custom properties)';
       }
-    } else if (density > 0.3) {
+    } else if (density > LOW_DENSITY) {
       // Moderate
       suggestion = `${userHardcodedCount} hardcoded value${userHardcodedCount === 1 ? '' : 's'} to extract`;
       if (hasTailwind && hasShadcn) {
