@@ -11,6 +11,7 @@ import { z } from "zod";
 import type { Component, DesignToken } from "@buoy-design/core";
 import { generateContext } from "../services/context-generator.js";
 import { ScanOrchestrator } from "../scan/orchestrator.js";
+import { describeUnloadedTokenFile } from "../scan/token-reach.js";
 import {
   checkDrift,
   findTokensByValue,
@@ -40,17 +41,32 @@ export function createBuoyMcpServer(options: BuoyMcpOptions): McpServer {
   const server = new McpServer({ name: "buoy", version: options.version });
 
   let project: ProjectContext | null = null;
-  let scanCache: { at: number; tokens: DesignToken[]; components: Component[] } | null = null;
+  let scanCache: { at: number; tokens: DesignToken[]; components: Component[]; unusedTokenFiles: string[] } | null = null;
 
   const getProject = async () => (project ??= await loadProject(options.cwd));
   const getScan = async () => {
     if (scanCache && Date.now() - scanCache.at < TOKEN_CACHE_MS) return scanCache;
     const proj = await getProject();
     const result = await new ScanOrchestrator(proj.config, proj.projectRoot).scan();
-    scanCache = { at: Date.now(), tokens: result.tokens, components: result.components };
+    scanCache = {
+      at: Date.now(),
+      tokens: result.tokens,
+      components: result.components,
+      // Stylesheets no page loads: agents must not write their variables.
+      unusedTokenFiles: (result.unloadedTokenFiles ?? []).map(describeUnloadedTokenFile),
+    };
     return scanCache;
   };
   const getTokens = async () => (await getScan()).tokens;
+  // Takes the scan the answer was built from: a second getScan() can be a
+  // newer scan once the cache expires, and warn about files the same answer
+  // still recommends.
+  const unusedTokenFilesNote = (scan: { unusedTokenFiles: string[] }) => {
+    const files = scan.unusedTokenFiles;
+    return files.length > 0
+      ? { unusedTokenFiles: files, unusedTokenFilesNote: "No page loads these files: a var() of a name only they define resolves to nothing. Do not write their tokens." }
+      : {};
+  };
   const decisionsCache = new Map<string, { at: number; value: CloudDecisions | { unavailable: string } }>();
   const getCloudDecisions = async (root: string, file: string) => {
     const hit = decisionsCache.get(file);
@@ -83,7 +99,8 @@ export function createBuoyMcpServer(options: BuoyMcpOptions): McpServer {
       },
     },
     async ({ category, query, limit }) => {
-      const tokens = await getTokens();
+      const scan = await getScan();
+      const tokens = scan.tokens;
       const q = query?.toLowerCase();
       const matched = tokens
         .filter((t) => !category || t.category === category)
@@ -101,6 +118,7 @@ export function createBuoyMcpServer(options: BuoyMcpOptions): McpServer {
           byCategory,
           sample,
           note: "Summary only. Pass category (or query) for the full list, or call context_for_file with the file you are editing to get just the tokens, scales and components it needs.",
+          ...unusedTokenFilesNote(scan),
         });
       }
       return json({
@@ -109,6 +127,7 @@ export function createBuoyMcpServer(options: BuoyMcpOptions): McpServer {
         matched: matched.length,
         tokens: matched.slice(0, limit ?? 200).map(summarizeToken),
         ...(tokens.length === 0 ? await inferredFallback(category, q) : {}),
+        ...unusedTokenFilesNote(scan),
       });
     },
   );
@@ -165,7 +184,8 @@ export function createBuoyMcpServer(options: BuoyMcpOptions): McpServer {
       }
       const content = await readFile(abs, "utf8").catch(() => "");
       const neighbors = await readNeighbors(proj.projectRoot, rel);
-      const { tokens, components } = await getScan();
+      const scan = await getScan();
+      const { tokens, components } = scan;
       const issues = content ? (await checkDrift(proj, [rel], tokens)).issues : [];
       const context = buildFileContext({ file: { path: rel, content }, neighbors, tokens, components, issues });
       const teamDecisions = mergeDecisions(configDecisions(proj.config, rel), await getCloudDecisions(proj.projectRoot, rel));
@@ -177,7 +197,10 @@ export function createBuoyMcpServer(options: BuoyMcpOptions): McpServer {
           : {}),
       };
       // Compact JSON: this tool exists to keep context small.
-      const body = tokens.length === 0 ? { ...withDecisions, ...(await inferredFallback()) } : withDecisions;
+      const body = {
+        ...(tokens.length === 0 ? { ...withDecisions, ...(await inferredFallback()) } : withDecisions),
+        ...unusedTokenFilesNote(scan),
+      };
       return { content: [{ type: "text" as const, text: JSON.stringify(body) }] };
     },
   );

@@ -11,7 +11,7 @@
 import { minimatch } from "minimatch";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
-import { formatVocabularyFix, type DesignToken } from "@buoy-design/core";
+import { fixedValueTokens, formatVocabularyFix, type DesignToken } from "@buoy-design/core";
 import {
   extractBorderWidthSignals,
   extractColorSignals,
@@ -222,8 +222,8 @@ export type LineJudge = (line: number, property: string, value: string, lines: r
 const defaultLineJudge: LineJudge = (line, property, value, lines) => lineIntent(lines, line - 1, { property, value });
 
 export function extractFileSignals(content: string, path: string, judge: LineJudge = defaultLineJudge): RawSignal[] {
-  const isCss = /\.(css|scss)$/.test(path);
-  const isJsx = /\.(tsx|jsx)$/.test(path);
+  const isCss = /\.(css|scss)$/i.test(path);
+  const isJsx = /\.(tsx|jsx)$/i.test(path);
   if (!isCss && !isJsx) return [];
   // Icons, email templates, OG images and tests hold literals on purpose.
   if (classifyFileContext(path, content)) return [];
@@ -333,7 +333,7 @@ export interface LineEdit {
 export function lineEdit(issue: FileIssue, lineText: string | undefined): LineEdit | null {
   const token = issue.suggested;
   if (!token || lineText === undefined) return null;
-  const isSass = /\.(scss|sass)$/.test(issue.file);
+  const isSass = /\.(scss|sass)$/i.test(issue.file);
   if (token.startsWith("$") && !isSass) return null;
   if (!token.startsWith("var(") && !token.startsWith("$")) return null;
   const occurrences = lineText.split(issue.current).length - 1;
@@ -364,7 +364,10 @@ function isUnitlessLineHeight(s: RawSignal): boolean {
 }
 
 /** Turn raw signals into issues, attaching the token that has the same value when one exists. */
-export function issuesFromSignals(signals: RawSignal[], tokens: DesignToken[]): FileIssue[] {
+export function issuesFromSignals(signals: RawSignal[], allTokens: DesignToken[]): FileIssue[] {
+  // Same rule as the cloud's suggestion builder: a token that changes value
+  // (a dark theme, a media query) is never offered for a fixed literal.
+  const tokens = fixedValueTokens(allTokens);
   const seen = new Set<string>();
   const issues: FileIssue[] = [];
   for (const s of signals) {

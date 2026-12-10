@@ -1,7 +1,9 @@
 import { Command } from "commander";
-import { readFile, writeFile, mkdir } from "fs/promises";
+import { readFile, writeFile } from "fs/promises";
 import { existsSync } from "fs";
 import { join, dirname } from "path";
+import { BUOY_LOCAL_FILES, ensureBuoyDir } from "@buoy-design/core";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { loadConfig } from "../config/loader.js";
 import { DriftAnalysisService } from "../services/drift-analysis.js";
@@ -82,12 +84,9 @@ export async function saveIgnoreList(
   projectRoot: string = process.cwd(),
 ): Promise<void> {
   const ignorePath = getIgnorePath(projectRoot);
-  const ignoreDir = dirname(ignorePath);
 
-  // Ensure directory exists
-  if (!existsSync(ignoreDir)) {
-    await mkdir(ignoreDir, { recursive: true });
-  }
+  // Ensure .buoy/ exists; its .gitignore leaves ignore.json for the team to commit.
+  await ensureBuoyDir(projectRoot);
 
   await writeFile(ignorePath, JSON.stringify(ignoreList, null, 2), "utf-8");
 }
@@ -279,9 +278,7 @@ export function createIgnoreCommand(): Command {
         info(
           "Future drift checks will only show NEW issues not in this ignore list.",
         );
-        info(
-          "Tip: Add .buoy/ to .gitignore or commit it to share with your team.",
-        );
+        info(ignoreListTip(projectRoot));
       } catch (err) {
         spin.stop();
         const message = err instanceof Error ? err.message : String(err);
@@ -455,4 +452,28 @@ export function createIgnoreCommand(): Command {
     });
 
   return cmd;
+}
+
+/** Would git ignore a new file at this path? Null outside a git repository. */
+function gitIgnores(projectRoot: string, path: string): boolean | null {
+  try {
+    execFileSync("git", ["check-ignore", "-q", "--no-index", path], { cwd: projectRoot, stdio: "ignore" });
+    return true;
+  } catch (err) {
+    return (err as { status?: number }).status === 1 ? false : null;
+  }
+}
+
+/**
+ * The tip after `ignore all`. Buoy writes `.buoy/.gitignore` only when the
+ * folder has none and keeps a team's own, so whether its caches stay out of
+ * git is git's answer, not a promise.
+ */
+export function ignoreListTip(projectRoot: string): string {
+  const tip = "Tip: commit .buoy/ignore.json to share it with your team.";
+  const answers = BUOY_LOCAL_FILES.map((file) => ({ file, ignored: gitIgnores(projectRoot, `.buoy/${file}`) }));
+  if (answers.some((a) => a.ignored === null)) return tip;
+  const left = answers.filter((a) => !a.ignored).map((a) => a.file);
+  if (left.length === 0) return tip.replace(/\.$/, " (Buoy's caches in .buoy/ are git-ignored).");
+  return `${tip} .buoy/.gitignore does not cover ${left.join(", ")}: add them so this machine's caches stay out of git.`;
 }

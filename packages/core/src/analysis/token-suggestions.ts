@@ -3,6 +3,7 @@
  * for hardcoded values in components.
  */
 import type { DesignToken } from "../models/index.js";
+import { fixedValueTokens } from "../models/index.js";
 import { TOKEN_SUGGESTION_CONFIG } from "./config.js";
 
 /** What kind of decision a size value or token encodes. */
@@ -181,8 +182,11 @@ export class TokenSuggestionService {
       property: string;
       location: string;
     }>,
-    tokens: DesignToken[],
+    allTokens: DesignToken[],
   ): Map<string, TokenSuggestion[]> {
+    // A token that changes value (a dark theme, a media query) is never a fix
+    // for a fixed literal; the cloud's suggestion builder applies the same rule.
+    const tokens = fixedValueTokens(allTokens);
     // Keyed by tokenSuggestionKey(property, value).
     const suggestions = new Map<string, TokenSuggestion[]>();
 

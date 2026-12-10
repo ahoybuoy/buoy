@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyFileContext, isDesignDeclaration, isSvgPaintProperty, isTailwindDesignValue, parseArbitraryClass } from "./design-value-rules.js";
+import { classifyFileContext, isVendoredPath, isDesignDeclaration, isSvgPaintProperty, isTailwindDesignValue, parseArbitraryClass } from "./design-value-rules.js";
 
 describe("classifyFileContext", () => {
   it("recognises artwork by path and by content", () => {
@@ -36,6 +36,29 @@ describe("classifyFileContext", () => {
       expect(classifyFileContext(p), p).toBe("third-party");
     }
     expect(classifyFileContext("src/styles/editor.css")).toBeNull();
+  });
+
+  it("treats vendored libraries and minified bundles as third-party", () => {
+    // Lambgoat: Font Awesome and CKEditor's sample under assets/vendor/, and
+    // site.min.css, a bundle of site.css + tokens.css + games.css.
+    for (const p of [
+      "src/Lambgoat.Web/wwwroot/assets/vendor/fontawesome/css/all.css",
+      "src/Lambgoat.Web/wwwroot/assets/vendor/ckeditor5/sample/styles.css",
+      "src/Lambgoat.Web/wwwroot/css/site.min.css",
+      "src/Lambgoat.Web/wwwroot/js/main.min.js",
+      "src/Web/wwwroot/lib/bootstrap/dist/css/bootstrap.css",
+      "public/lib/jquery/jquery.js",
+      "vendor/assets/stylesheets/select2.css",
+      "third_party/blink/style.css",
+      "src\\Web\\wwwroot\\lib\\x.css",
+    ]) {
+      expect(isVendoredPath(p), p).toBe(true);
+      expect(classifyFileContext(p), p).toBe("third-party");
+    }
+    // App code: SvelteKit's src/lib, a lib/ package, a file named vendor.
+    for (const p of ["src/lib/components/Button.svelte", "packages/ui/lib/tokens.css", "src/Lambgoat.Web/wwwroot/css/site.css", "src/pages/vendors.tsx", "src/admin.css"]) {
+      expect(isVendoredPath(p), p).toBe(false);
+    }
   });
 
   it("treats SVG paint properties as artwork", () => {

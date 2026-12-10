@@ -626,6 +626,84 @@ describe("TokenScanner", () => {
     });
   });
 
+  describe("vendored and minified files (Lambgoat, ASP.NET Core)", () => {
+    // Cut from Lambgoat: its tokens, the bundle that repeats them, and two
+    // libraries copied into wwwroot/assets/vendor/.
+    const web = "/project/src/Lambgoat.Web/wwwroot";
+    const files = {
+      [`${web}/css/tokens.css`]: `:root {\n    /* --- Brand --- */\n    --color-primary:        #7c3aed;\n    --color-primary-dark:   #6d28d9;\n}\n`,
+      [`${web}/css/site.min.css`]: `.games-nav{gap:8px}\n:root {--color-primary:#7c3aed;--color-primary-dark:#6d28d9;}`,
+      [`${web}/assets/vendor/fontawesome/css/svg-with-js.css`]: `:root, :host {\n  --fa-font-duotone-thin: normal 100 1em/1 'Font Awesome 6 Duotone';\n  --fa-font-brands: normal 400 1em/1 'Font Awesome 6 Brands';\n}\n.fa-beat { animation-direction: var(--fa-animation-direction, normal); }\n`,
+      [`${web}/assets/vendor/ckeditor5/sample/styles.css`]: `:root {\n\t--ck-sample-base-spacing: 2em;\n\t--ck-sample-color-white: #fff;\n}\n`,
+    };
+
+    it("skips vendor folders and minified bundles when discovering token files", async () => {
+      vol.fromJSON(files);
+      const result = await new TokenScanner({ projectRoot: "/project" }).scan();
+      const paths = [...new Set(result.items.map((t) => (t.source as { path: string }).path))];
+      expect(paths).toEqual(["src/Lambgoat.Web/wwwroot/css/tokens.css"]);
+      expect(result.items.map((t) => t.name).sort()).toEqual(["--color-primary", "--color-primary-dark"]);
+    });
+
+    it("skips them next to configured token files too", async () => {
+      vol.fromJSON(files);
+      const result = await new TokenScanner({ projectRoot: "/project", files: ["src/Lambgoat.Web/wwwroot/css/tokens.css"] }).scan();
+      expect(result.items.some((t) => t.name.startsWith("--fa-") || t.name.startsWith("--ck-"))).toBe(false);
+    });
+
+    it("scans a vendored or minified file the config names, as one token per name and value", async () => {
+      vol.fromJSON(files);
+      const result = await new TokenScanner({
+        projectRoot: "/project",
+        files: ["src/Lambgoat.Web/wwwroot/css/tokens.css", "src/Lambgoat.Web/wwwroot/css/site.min.css"],
+      }).scan();
+      const primary = result.items.filter((t) => t.name === "--color-primary");
+      expect(primary).toHaveLength(1);
+      expect((primary[0]!.source as { path: string }).path).toBe("src/Lambgoat.Web/wwwroot/css/tokens.css");
+      expect(primary[0]!.metadata.alsoDefinedIn).toEqual(["src/Lambgoat.Web/wwwroot/css/site.min.css"]);
+    });
+
+    it("does not take one colour spelled two ways for a theme", async () => {
+      // CodeRabbit on #51: #fff after #ffffff was kept as an alternate value.
+      vol.fromJSON({ "/project/tokens.css": ":root { --color-text: #ffffff; }\n@media print { :root { --color-text: #FFF; } }\n" });
+      const result = await new TokenScanner({ projectRoot: "/project", files: ["tokens.css"] }).scan();
+      expect(result.items.find((t) => t.name === "--color-text")!.metadata.alternateValues).toBeUndefined();
+    });
+
+    it("folds stylesheets into one token only when they define the same values", async () => {
+      // CodeRabbit on #51: b.css's white folded into a.css's token, so its
+      // dark-mode black became a token of its own, and a loaded file's token
+      // took on another file's alternate.
+      vol.fromJSON({
+        "/project/a.css": ":root { --surface: #fff; }\n",
+        "/project/b.css": ":root { --surface: #fff; }\n.dark { --surface: #000; }\n",
+        "/project/c.css": ":root { --surface: #fff; }\n",
+      });
+      const result = await new TokenScanner({ projectRoot: "/project", files: ["a.css", "b.css", "c.css"] }).scan();
+      const surface = result.items
+        .filter((t) => t.name === "--surface")
+        .map((t) => ({
+          path: (t.source as { path: string }).path,
+          value: t.value,
+          alternates: t.metadata.alternateValues,
+          alsoDefinedIn: t.metadata.alsoDefinedIn,
+        }));
+      expect(surface).toEqual([
+        { path: "a.css", value: { type: "color", hex: "#fff" }, alternates: undefined, alsoDefinedIn: ["c.css"] },
+        { path: "b.css", value: { type: "color", hex: "#fff" }, alternates: [{ type: "color", hex: "#000" }], alsoDefinedIn: undefined },
+      ]);
+    });
+
+    it("keeps same-named tokens whose values differ", async () => {
+      vol.fromJSON({
+        "/project/apps/web/theme.css": ":root { --radius: 8px; }",
+        "/project/apps/docs/theme.css": ":root { --radius: 4px; }",
+      });
+      const result = await new TokenScanner({ projectRoot: "/project" }).scan();
+      expect(result.items.filter((t) => t.name === "--radius")).toHaveLength(2);
+    });
+  });
+
   describe("source type", () => {
     it("returns correct source type", () => {
       const scanner = new TokenScanner({

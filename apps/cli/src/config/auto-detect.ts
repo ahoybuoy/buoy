@@ -3,6 +3,7 @@ import { basename, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { glob } from 'glob';
+import { isVendoredPath } from '@buoy-design/core';
 import { detectFrameworks, type DetectedFramework } from '../detect/frameworks.js';
 import type { BuoyConfig } from './schema.js';
 
@@ -256,6 +257,27 @@ function expandPatterns(
  * Build a config automatically from detected frameworks.
  * Used when no .buoy.yaml exists - zero-config mode.
  */
+type TemplateSourceConfig = NonNullable<BuoyConfig['sources']['templates']>;
+
+/**
+ * Turn on the template scanner for one more template language. The config
+ * holds one templates source; a second language (Razor views next to Astro
+ * pages) adds its globs to it instead of replacing it, and the scanner parses
+ * each file by its extension (templateTypeForFile).
+ */
+function addTemplateSource(config: BuoyConfig, source: TemplateSourceConfig): void {
+  const existing = config.sources.templates;
+  if (!existing) {
+    config.sources.templates = source;
+    return;
+  }
+  config.sources.templates = {
+    ...existing,
+    include: [...new Set([...existing.include, ...source.include])],
+    exclude: [...new Set([...(existing.exclude ?? []), ...(source.exclude ?? [])])],
+  };
+}
+
 export async function buildAutoConfig(projectRoot: string = process.cwd()): Promise<{
   config: BuoyConfig;
   detected: DetectedFramework[];
@@ -399,15 +421,26 @@ export async function buildAutoConfig(projectRoot: string = process.cwd()): Prom
         break;
       }
 
+      case 'razor': {
+        // ASP.NET Core Razor views and partials (Views/, Pages/, Areas/).
+        addTemplateSource(config, {
+          enabled: true,
+          include: ['**/*.cshtml'],
+          exclude: ['**/node_modules/**', '**/bin/**', '**/obj/**'],
+          type: 'razor',
+        });
+        break;
+      }
+
       case 'astro': {
         // Astro components use .astro files
         const baseInclude = ['src/**/*.astro', 'components/**/*.astro'];
-        config.sources.templates = {
+        addTemplateSource(config, {
           enabled: true,
           include: expandPatterns(baseInclude, monorepo, nestedFrontend),
           exclude: ['**/node_modules/**', '**/dist/**'],
           type: 'astro',
-        };
+        });
         break;
       }
     }
@@ -419,6 +452,7 @@ export async function buildAutoConfig(projectRoot: string = process.cwd()): Prom
       enabled: true,
       files: tokenFiles,
       canonical: [],
+      discovered: true,
     };
   }
 
@@ -558,8 +592,10 @@ export async function findTokenFiles(projectRoot: string): Promise<string[]> {
     }
   }
 
-  // Deduplicate
-  return [...new Set(found)];
+  // Deduplicate. Libraries copied into the repo (Font Awesome, CKEditor's
+  // sample under assets/vendor/) and minified bundles are not the project's
+  // tokens; they filled Lambgoat's type scale with --fa-font-duotone-thin.
+  return [...new Set(found)].filter((file) => !isVendoredPath(file));
 }
 
 /**

@@ -127,6 +127,8 @@ export const TokenMetadataSchema = z.object({
    * a token that is white only in light mode does not.
    */
   alternateValues: z.array(z.unknown()).optional(),
+  /** Other files that define this token with the same value (kept once). */
+  alsoDefinedIn: z.array(z.string()).optional(),
 });
 
 // Main Token schema
@@ -174,6 +176,52 @@ export function createTokenId(source: TokenSource, name: string): string {
     case 'typescript':
       return `typescript:${source.path}:${source.typeName}:${name}`;
   }
+}
+
+/**
+ * Tokens that are a safe one-for-one replacement for a fixed literal. A token
+ * whose value changes (a `.dark-mode` block, a media query, another file
+ * giving the same name a different value) is not: `#fff` stays white in dark
+ * mode, `var(--color-surface)` turns #1e1e1f. The cloud scanner marks these
+ * 'varies' for the same reason.
+ */
+export function fixedValueTokens<T extends DesignToken>(tokens: T[]): T[] {
+  const values = new Map<string, Set<string>>();
+  for (const token of tokens) {
+    const set = values.get(token.name) ?? new Set<string>();
+    set.add(tokenValueKey(token.value));
+    for (const alt of token.metadata?.alternateValues ?? []) set.add(tokenValueKey(alt));
+    values.set(token.name, set);
+  }
+  return tokens.filter((token) => (values.get(token.name)?.size ?? 0) <= 1);
+}
+
+/**
+ * One spelling per colour. Hex is lower-cased, 3 and 4 digits are expanded
+ * and an opaque alpha (ff) is dropped: #fff, #FFFF and #ffffffff are
+ * #ffffff, and #ffffff80 stays apart. Any other colour keeps its characters
+ * with its spacing made uniform: rgba( 0, 0, 0, .5 ) is rgba(0,0,0,.5), and
+ * rgb(1 23 4) is not rgb(12 3 4).
+ */
+export function canonicalColor(text: string): string {
+  const h = text.trim().toLowerCase();
+  if (/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.test(h)) {
+    let digits = h.slice(1);
+    if (digits.length <= 4) digits = [...digits].map((c) => c + c).join('');
+    if (digits.length === 8 && digits.endsWith('ff')) digits = digits.slice(0, 6);
+    return `#${digits}`;
+  }
+  return h.replace(/\s+/g, ' ').replace(/ ?([(),/]) ?/g, '$1');
+}
+
+/**
+ * One key per value, to tell a value that changes from one spelled two
+ * ways: colours compare by canonicalColor. Other values compare as written.
+ */
+export function tokenValueKey(value: unknown): string {
+  const v = value as { type?: unknown; hex?: unknown } | null;
+  if (v && v.type === 'color' && typeof v.hex === 'string') return `color:${canonicalColor(v.hex)}`;
+  return JSON.stringify(value);
 }
 
 // Helper to normalize token name for matching
