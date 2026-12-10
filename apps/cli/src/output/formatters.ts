@@ -1,6 +1,6 @@
 import chalk, { type ChalkInstance } from 'chalk';
 import Table from 'cli-table3';
-import { formatVocabularyFixFromAnnotation, inferVocabularyKind, type Component, type DesignToken, type DriftSignal, type Severity } from '@buoy-design/core';
+import { formatVocabularyFixFromAnnotation, vocabularyKindForAnnotation, type Component, type DesignToken, type DriftSignal, type Severity } from '@buoy-design/core';
 import { sortDriftsBySeverity } from '../services/drift-analysis.js';
 
 // Severity colors
@@ -307,10 +307,9 @@ function getActionItems(drift: DriftSignal): string[] {
   switch (drift.type) {
     case 'hardcoded-value': {
       const tokenSuggs = drift.details?.tokenSuggestions;
-      const kind = inferVocabularyKind({ type: drift.type, message: drift.message });
       if (tokenSuggs?.length) {
         for (const suggestion of tokenSuggs) {
-          actions.push(formatVocabularyFixFromAnnotation(suggestion, kind));
+          actions.push(formatVocabularyFixFromAnnotation(suggestion, vocabularyKindForAnnotation(drift, suggestion)));
         }
       } else if (messageWithoutNames(drift.message).includes('color')) {
         actions.push('Harmonize hardcoded colors to tokens in the system');
@@ -511,9 +510,8 @@ export function formatAgent(drifts: DriftSignal[]): string {
       let fix = '';
       if (drift.type === 'hardcoded-value') {
         const tokenSuggs = drift.details?.tokenSuggestions;
-        const kind = inferVocabularyKind({ type: drift.type, message: drift.message });
         if (tokenSuggs?.length) {
-          fix = tokenSuggs.map((s) => formatVocabularyFixFromAnnotation(s, kind)).join('; ');
+          fix = tokenSuggs.map((s) => formatVocabularyFixFromAnnotation(s, vocabularyKindForAnnotation(drift, s))).join('; ');
         } else if (messageWithoutNames(drift.message).includes('color')) {
           const match = drift.message.match(/#[0-9a-fA-F]{3,8}/);
           if (match) {

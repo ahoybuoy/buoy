@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   formatVocabularyAnnotation,
+  vocabularyKindForAnnotation,
   formatVocabularyFix,
   formatVocabularyFixFromAnnotation,
   formatVocabularyFixIntro,
@@ -170,5 +171,31 @@ describe("inferVocabularyKind", () => {
         current: "17px",
       }),
     ).toBe("spacing");
+  });
+});
+
+describe("vocabularyKindForAnnotation", () => {
+  const drift = {
+    type: "hardcoded-value",
+    message: "Hardcoded colour / spacing / font size in a.css: #fff, 16px, 14px.",
+    details: {
+      values: [
+        { property: "colour", value: "#fff", token: "var(--surface)" },
+        { property: "spacing", value: "16px", token: "var(--space-4)" },
+        { property: "font size", value: "14px", token: "var(--text-sm)" },
+      ],
+    },
+  };
+
+  it("takes each value's own property from a grouped finding", () => {
+    expect(vocabularyKindForAnnotation(drift, "#fff → var(--surface)")).toBe("color");
+    expect(vocabularyKindForAnnotation(drift, "16px → var(--space-4)")).toBe("spacing");
+    expect(vocabularyKindForAnnotation(drift, "14px → var(--text-sm)")).toBe("type");
+  });
+
+  it("falls back to the message when no value matches", () => {
+    expect(
+      vocabularyKindForAnnotation({ type: "hardcoded-value", message: "Hardcoded color #abc" }, "#abc → var(--a)"),
+    ).toBe("color");
   });
 });

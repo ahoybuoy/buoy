@@ -115,3 +115,46 @@ describe('generic advice without token suggestions ignores component names', () 
     expect(output).toContain('Harmonize hardcoded colors to tokens in the system');
   });
 });
+
+// CodeRabbit on #46: a stylesheet finding groups every kind of value in a
+// file, so the kind has to come from each value, not from the whole message.
+describe('mixed-kind stylesheet findings name each substitution by its own kind', () => {
+  const mixed = () =>
+    makeDrift({
+      message: 'Hardcoded colour / spacing in style.css: #ffffff (use var(--color-surface)), 16px (use var(--spacing-4)).',
+      details: {
+        values: [
+          { line: 1, property: 'colour', value: '#ffffff', token: 'var(--color-surface)' },
+          { line: 1, property: 'spacing', value: '16px', token: 'var(--spacing-4)' },
+        ],
+        tokenSuggestions: ['#ffffff → var(--color-surface)', '16px → var(--spacing-4)'],
+      },
+    });
+
+  it('formatAgent', () => {
+    const output = formatAgent([mixed()]);
+    expect(output).toContain('Harmonize this color to the token: #ffffff → var(--color-surface)');
+    expect(output).toContain('Harmonize this spacing to the scale: 16px → var(--spacing-4)');
+    expect(output).not.toContain('Harmonize this color to the token: 16px');
+  });
+
+  it('formatDriftList', () => {
+    const output = formatDriftList([mixed()]);
+    expect(output).toContain('Harmonize this color to the token: #ffffff → var(--color-surface)');
+    expect(output).toContain('Harmonize this spacing to the scale: 16px → var(--spacing-4)');
+    expect(output).not.toContain('Harmonize this color to the token: 16px');
+  });
+
+  it('names a font size from a stylesheet as a type size', () => {
+    const output = formatAgent([
+      makeDrift({
+        message: 'Hardcoded font size in a.css: 14px (use var(--text-sm)).',
+        details: {
+          values: [{ line: 3, property: 'font size', value: '14px', token: 'var(--text-sm)' }],
+          tokenSuggestions: ['14px → var(--text-sm)'],
+        },
+      }),
+    ]);
+    expect(output).toContain('Harmonize this type size to the scale: 14px → var(--text-sm)');
+  });
+});

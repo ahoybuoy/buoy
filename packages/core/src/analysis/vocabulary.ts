@@ -40,6 +40,11 @@ const KIND_ALIASES: Record<string, string> = {
   "motion-easing": "motion",
   "z-index": "zIndex",
   "opacity-value": "opacity",
+  // Stylesheet findings name each value's property in words ("colour",
+  // "font size"); see stylesheet-drift.ts.
+  colour: "color",
+  duration: "motion",
+  easing: "motion",
 };
 
 const PHRASE: Record<string, { withToken: string; withoutToken: string }> = {
@@ -99,7 +104,7 @@ const PHRASE: Record<string, { withToken: string; withoutToken: string }> = {
 
 /** Normalize a signal type, token category, or fix type to a vocabulary kind. */
 export function vocabularyKind(raw: string): string {
-  const trimmed = raw.trim();
+  const trimmed = raw.trim().replace(/\s+/g, "-");
   if (KIND_ALIASES[trimmed]) return KIND_ALIASES[trimmed];
   const stripped = trimmed.replace(/^hardcoded-/, "").replace(/-value$/, "");
   return KIND_ALIASES[stripped] ?? stripped;
@@ -245,4 +250,29 @@ export function inferVocabularyKind(input: {
     return "color";
   if (/(?:px|rem|em|%)$/.test(current)) return "spacing";
   return type ? vocabularyKind(type) : "color";
+}
+
+/**
+ * The kind for one `value → token` annotation of a drift. A finding that
+ * groups several values (a stylesheet's colours and spacing together) lists
+ * each value's own property in `details.values`; use that before guessing
+ * from the combined message, which names every kind at once.
+ */
+export function vocabularyKindForAnnotation(
+  drift: {
+    type?: string;
+    message?: string;
+    details?: { values?: Array<{ property: string; value: string; token?: string }> };
+  },
+  annotation: string,
+): string {
+  const parsed = parseVocabularyAnnotation(annotation);
+  const values = drift.details?.values;
+  if (parsed && values?.length) {
+    const match =
+      values.find((v) => v.value === parsed.current && v.token === parsed.token) ??
+      values.find((v) => v.value === parsed.current);
+    if (match) return vocabularyKind(match.property);
+  }
+  return inferVocabularyKind({ type: drift.type, message: drift.message });
 }
