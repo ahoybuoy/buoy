@@ -131,6 +131,11 @@ function valueEntry(h: HardcodedValue, token: string | undefined): ValueEntry {
   return { ...(line !== undefined ? { line } : {}), property: h.property, value: h.value, ...(token ? { token } : {}) };
 }
 
+/** valueEntry for every place the value is written, as `occurrences` counts them. */
+function valueEntries(h: HardcodedValue, token: string | undefined): ValueEntry[] {
+  return [h.location, ...(h.alsoAt ?? [])].map((location) => valueEntry({ ...h, location }, token));
+}
+
 export class SemanticDiffEngine {
   // Caches for O(1) lookups
   private nameCache = new Map<string, string>();
@@ -661,7 +666,7 @@ export class SemanticDiffEngine {
         const exact = best && best.confidence >= EXACT_MATCH ? best.suggestedToken : undefined;
         if (exact) tokenReplacements.push(`${cv.value} → ${exact}`);
         else if (best && best.confidence >= 0.9) nearMisses.push(`${cv.value} is close to ${best.suggestedToken} but not the same value`);
-        values.push(valueEntry(cv, exact));
+        values.push(...valueEntries(cv, exact));
       }
 
       suggestions.push(
@@ -700,7 +705,7 @@ export class SemanticDiffEngine {
         const exact = best && best.confidence >= EXACT_MATCH ? best.suggestedToken : undefined;
         if (exact) tokenReplacements.push(`${sv.value} → ${exact}`);
         else if (best && best.confidence >= 0.9) nearMisses.push(`${sv.value} is close to ${best.suggestedToken} but not the same value`);
-        values.push(valueEntry(sv, exact));
+        values.push(...valueEntries(sv, exact));
       }
 
       suggestions.push(

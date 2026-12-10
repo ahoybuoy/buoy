@@ -205,6 +205,8 @@ describe("SemanticDiffEngine", () => {
         // The message counts the same writes; the value list stays one per value.
         expect(colour.message).toBe('Component "Status" has 2 hardcoded colors: #123456');
         expect(countHardcodedValues(result.drifts.filter((d) => d.type === "hardcoded-value"))).toBe(3);
+        // drift check lists rows from details.values: one per write, as counted.
+        expect(colour.details.values?.map((v) => v.line)).toEqual([3, 7]);
       });
 
       it("does not flag artwork files or SVG paint (2026-09 audit)", () => {
