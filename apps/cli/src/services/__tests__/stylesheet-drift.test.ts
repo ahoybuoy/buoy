@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DesignToken } from "@buoy-design/core";
-import { blankLineComments, checkStylesheets, styleBlocksAsCss, stylesheetIssuesToDrifts } from "../stylesheet-drift.js";
+import { blankLineComments, checkStylesheets, isCheckedStylesheet, styleBlocksAsCss, stylesheetIssuesToDrifts } from "../stylesheet-drift.js";
 import { configuredExcludes } from "../drift-analysis.js";
 import type { BuoyConfig } from "../../config/schema.js";
 
@@ -53,6 +53,21 @@ describe("stylesheet drift", () => {
     expect(css.message).toBe("Hardcoded colour / spacing in style.css: #3b82f6 (use var(--brand)), 13px.");
     expect(css.details.tokenSuggestions).toEqual(["#3b82f6 → var(--brand)"]);
     expect(css.severity).toBe("warning");
+  });
+});
+
+describe("stylesheet file names", () => {
+  // CodeRabbit on #51: "**/*.css" is case-sensitive on Linux, so theme.CSS
+  // and Card.Vue went unchecked there and passed on macOS and Windows.
+  it("reads upper-case extensions on every platform", async () => {
+    expect(isCheckedStylesheet("src/THEME.CSS")).toBe(true);
+    expect(isCheckedStylesheet("src/Card.Vue")).toBe(true);
+    const root = mkdtempSync(join(tmpdir(), "buoy-css-upper-"));
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "THEME.CSS"), ".a { color: #123456; }\n");
+    writeFileSync(join(root, "src", "Card.Vue"), "<template><div/></template>\n<style>\n.b { color: #654321; }\n</style>\n");
+    const issues = await checkStylesheets(root, []);
+    expect(issues.map((i) => [i.file, i.current])).toEqual([["src/Card.Vue", "#654321"], ["src/THEME.CSS", "#123456"]]);
   });
 });
 

@@ -1,6 +1,7 @@
 // packages/scanners/src/cache/scan-cache.ts
-import { readFile, writeFile, mkdir, stat } from "fs/promises";
+import { readFile, writeFile, stat } from "fs/promises";
 import { join, relative, isAbsolute } from "path";
+import { ensureBuoyDir } from "@buoy-design/core";
 import {
   type ScanCacheData,
   type FileCacheEntry,
@@ -74,10 +75,8 @@ export class ScanCache {
    * Save cache to disk
    */
   async save(): Promise<void> {
-    const buoyDir = join(this.projectRoot, BUOY_DIR);
-
-    // Ensure .buoy directory exists
-    await mkdir(buoyDir, { recursive: true });
+    // Ensure .buoy directory exists (with its .gitignore: this cache is local)
+    await ensureBuoyDir(this.projectRoot);
 
     // Update last scan info
     this.isGit = await isGitRepo(this.projectRoot);

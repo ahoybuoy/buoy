@@ -11,6 +11,7 @@ export { SvelteComponentScanner, type SvelteScannerConfig } from './git/index.js
 export { AngularComponentScanner, type AngularScannerConfig } from './git/index.js';
 export { WebComponentScanner, type WebComponentScannerConfig } from './git/index.js';
 export { TokenScanner, type TokenScannerConfig } from './git/index.js';
+export { templateTypeForFile } from './git/index.js';
 
 // Figma scanner
 export { FigmaClient, FigmaComponentScanner, type FigmaScannerConfig } from './figma/index.js';

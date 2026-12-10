@@ -24,3 +24,6 @@ export * from './graph/index.js';
 
 // Re-export fix
 export * from './fix/index.js';
+
+// Buoy's per-project working directory (.buoy/)
+export * from './buoy-dir.js';

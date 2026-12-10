@@ -1,7 +1,8 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import { mkdir, writeFile, readFile } from "fs/promises";
+import { writeFile, readFile } from "fs/promises";
 import { existsSync } from "fs";
+import { ensureBuoyDir } from "@buoy-design/core";
 import {
   spinner,
   success,
@@ -179,7 +180,7 @@ function createBuildCommand(): Command {
 
         // Save graph to .buoy/graph.json
         const graphJson = exportToJSON(graph);
-        await mkdir(`${projectRoot}/.buoy`, { recursive: true });
+        await ensureBuoyDir(projectRoot);
         await writeFile(graphPath, JSON.stringify(graphJson, null, 2));
 
         if (options.json) {

@@ -85,6 +85,12 @@ export const HardcodedValueSchema = z.object({
   elements: z.array(z.string()).optional(),
 });
 
+/** The line a hardcoded value's `location` names: "line 12", "src/Card.tsx:12:4"; none for "template". */
+export function locationLine(location: string | undefined): number | undefined {
+  const m = /^line (\d+)$|:(\d+)(?::\d+)?$/.exec(location?.trim() ?? "");
+  return m ? Number(m[1] ?? m[2]) : undefined;
+}
+
 // Component metadata
 export const ComponentMetadataSchema = z.object({
   deprecated: z.boolean().optional(),

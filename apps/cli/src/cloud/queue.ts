@@ -5,8 +5,9 @@
  * for retry. The queue is stored in .buoy/sync-queue.json in the project.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { ensureBuoyDirSync } from '@buoy-design/core';
 import type { UploadScanRequest } from './client.js';
 
 const QUEUE_DIR = '.buoy';
@@ -37,10 +38,7 @@ function getQueuePath(projectRoot: string): string {
  * Ensure the .buoy directory exists
  */
 function ensureQueueDir(projectRoot: string): void {
-  const dir = join(projectRoot, QUEUE_DIR);
-  if (!existsSync(dir)) {
-    mkdirSync(dir, { recursive: true });
-  }
+  ensureBuoyDirSync(projectRoot);
 }
 
 /**

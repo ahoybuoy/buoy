@@ -2,7 +2,9 @@
 import { stagedChangedLines } from "../services/changed-lines.js";
 import { formatNotedLine, summarizeNoted } from "../services/intent-judge.js";
 import { Command } from "commander";
-import { dirname } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { minimatch } from "minimatch";
+import { dirname, extname, isAbsolute, relative, resolve } from "node:path";
 import { loadConfig, getConfigPath } from "../config/loader.js";
 import { buildAutoConfig } from "../config/auto-detect.js";
 import type { BuoyConfig } from "../config/schema.js";
@@ -12,10 +14,13 @@ import {
   DriftAnalysisService,
   hasDriftsAboveThreshold,
   calculateDriftSummary,
+  configuredExcludes,
 } from "../services/drift-analysis.js";
 import {
   classifyCheckInput,
   runSingleSourceOrRemoteCheck,
+  singleSourceReads,
+  SINGLE_SOURCE_TYPES,
 } from "../services/remote-check.js";
 import { askForConsent, sendFirstRunOnce, sendTelemetry } from '../telemetry/index.js';
 import { formatUpgradeHint } from "../utils/upgrade-hints.js";
@@ -27,6 +32,8 @@ import {
   type ScanReportInput,
 } from "../cloud/index.js";
 import { ScanOrchestrator } from "../scan/orchestrator.js";
+import { committedColorFiles, countBySeverity, formatCheckReport } from "../services/check-report.js";
+import { isCheckedStylesheet } from "../services/stylesheet-drift.js";
 import { calculateHealthScorePillar } from "@buoy-design/core";
 import { gatherHealthMetrics } from "./show.js";
 
@@ -171,6 +178,7 @@ export function filterScannableFiles(files: string[]): string[] {
     ".twig",
     ".njk",
     ".html",
+    ".cshtml",
     // Tokens
     ".css",
     ".scss",
@@ -180,6 +188,81 @@ export function filterScannableFiles(files: string[]): string[] {
   return files.filter((file) =>
     scannableExtensions.some((ext) => file.endsWith(ext)),
   );
+}
+
+/**
+ * A file or folder inside this project, as the project-relative path ("" for
+ * the root). Such a target is checked with the project's own config and
+ * tokens; only files outside any project and URLs take the single-source path.
+ */
+export function projectPathTarget(target: string, cwd: string = process.cwd()): { root: string; path: string } | null {
+  const abs = resolve(cwd, target);
+  if (!existsSync(abs)) return null;
+  const configPath = getConfigPath(cwd);
+  const root = configPath ? dirname(configPath) : cwd;
+  const rel = relative(root, abs).replace(/\\/g, "/");
+  if (rel.startsWith("..") || isAbsolute(rel)) return null;
+  return { root, path: rel };
+}
+
+/**
+ * Would the project scan read this project-relative path? A folder always
+ * counts (its findings are filtered); a file counts when a stylesheet check
+ * or a configured source's include globs cover it.
+ */
+export function projectScansFile(config: BuoyConfig, root: string, path: string): boolean {
+  const abs = resolve(root, path);
+  if (existsSync(abs) && statSync(abs).isDirectory()) return true;
+  // The stylesheet check skips what a source excludes (checkStylesheets).
+  if (isCheckedStylesheet(path, configuredExcludes(config))) return true;
+  const match = (patterns: unknown) =>
+    Array.isArray(patterns) && patterns.some((p) => typeof p === "string" && minimatch(path, p, { dot: true }));
+  for (const source of Object.values(config.sources ?? {}) as Array<Record<string, unknown> | undefined>) {
+    if (!source || source.enabled === false) continue;
+    if ((match(source.include) || match(source.files)) && !match(source.exclude)) return true;
+  }
+  return false;
+}
+
+/**
+ * Where a check runs: the project scan, or the single-source check that
+ * reads a file on its own. `--tokens` and `--strict-remote` belong to the
+ * single-source check and the project scan reads neither, so a file that
+ * carries them is checked on its own, and a project, folder or --staged
+ * check refuses them rather than ignore them.
+ */
+export function routePathCheck(
+  config: BuoyConfig,
+  target: { root: string; path: string } | null,
+  options: { staged?: boolean; tokens?: string; strictRemote?: boolean },
+): "project" | "single-source" {
+  const singleSourceFlags = Boolean(options.tokens || options.strictRemote);
+  if (target && target.path !== "" && !options.staged) {
+    const abs = resolve(target.root, target.path);
+    const folder = existsSync(abs) && statSync(abs).isDirectory();
+    if (!folder) {
+      const projectReads = projectScansFile(config, target.root, target.path);
+      // An Angular component, a .js or a Razor view: the project scan reads
+      // it, the single-source check cannot, so the flags have nowhere to go.
+      // An extensionless file is judged by its content, as the check would.
+      if (singleSourceFlags && projectReads && !singleSourceReads(target.path, () => readFileSync(abs))) {
+        const ext = extname(target.path).toLowerCase();
+        throw new Error(
+          `${target.path} is ${ext ? `a ${ext} file` : "a file with no extension"}, which only the project scan reads, with the project's own tokens; --tokens and --strict-remote check one ${SINGLE_SOURCE_TYPES} file on its own. To check this file, drop --tokens and --strict-remote.`,
+        );
+      }
+      if (singleSourceFlags || !projectReads) return "single-source";
+    }
+  }
+  if (singleSourceFlags) {
+    throw new Error("--tokens and --strict-remote apply to a single file or URL check; a project, folder or --staged check uses the project's own tokens and config");
+  }
+  return "project";
+}
+
+/** Is this project-relative file the path, or inside it? */
+export function inProjectPath(file: string, path: string): boolean {
+  return path === "" || file === path || file.startsWith(`${path}/`);
 }
 
 /**
@@ -218,6 +301,36 @@ function calculateMaturityScore(tokenCount: number, driftCount: number): number 
   score += 50 - driftPenalty; // 50 points base minus drift penalty
 
   return Math.max(0, Math.min(100, score));
+}
+
+/**
+ * The text result: every value on its line (see check-report.ts), then
+ * pass or fail with counts of values, not of grouped findings.
+ */
+export function printCheckResult(
+  drifts: DriftSignal[],
+  exitCode: number,
+  failOn: Severity | "none",
+  report: Omit<Parameters<typeof formatCheckReport>[0], "drifts"> = {},
+): void {
+  const counts = countBySeverity(drifts);
+  if (counts.total === 0) {
+    console.log("+ No drift detected");
+    return;
+  }
+  for (const line of formatCheckReport({ drifts, ...report })) console.log(line);
+  console.log("");
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const breakdown = (["critical", "warning", "info"] as const)
+    .filter((sev) => counts[sev] > 0)
+    .map((sev) => `${counts[sev]} ${sev}`)
+    .join(", ");
+  if (exitCode === 0) {
+    const threshold = failOn === "none" ? "--fail-on none" : `none at ${failOn} or above`;
+    console.log(`+ Check passed: ${plural(counts.total, "finding")} (${breakdown}), ${threshold}`);
+  } else {
+    console.log(`x Drift detected: ${plural(counts.total, "finding")} (${breakdown}), --fail-on ${failOn}`);
+  }
 }
 
 export function createCheckCommand(): Command {
@@ -269,7 +382,10 @@ export function createCheckCommand(): Command {
           fixture: options.fixture,
         });
 
-        if (actualInputMode !== "project") {
+        const pathTarget = actualInputMode === "local-file" && resolvedTarget ? projectPathTarget(resolvedTarget) : null;
+
+        // Files outside any project, URLs and fixtures: checked on their own.
+        const runSingleSource = async (): Promise<void> => {
           if (options.staged) {
             throw new Error("--staged is not supported with --url/--fixture or direct file/URL targets");
           }
@@ -296,6 +412,13 @@ export function createCheckCommand(): Command {
           const summary = remoteResult.summary;
           const exitCode = hasDriftsAboveThreshold(drifts, failOn) ? 1 : 0;
           const format = options.format as OutputFormat;
+
+          // Same order as the project route: the preview comes before --format.
+          if (options.previewComment) {
+            console.log(generatePRCommentPreview(drifts, summary));
+            flushAndExit(exitCode);
+            return;
+          }
 
           if (format === "ai-feedback") {
             console.log(formatAiFeedback(drifts, exitCode, summary));
@@ -331,32 +454,15 @@ export function createCheckCommand(): Command {
             console.log(`Context: ${remoteResult.sourceContext.mode}`);
             console.log("");
 
-            if (exitCode === 0) {
-              if (summary.total === 0) {
-                console.log("+ No drift detected");
-              } else {
-                console.log(`+ Check passed (${summary.total} drift${summary.total !== 1 ? "s" : ""} below threshold)`);
-              }
-            } else {
-              console.log("x Drift detected");
-              console.log("");
-              console.log(`  Critical: ${summary.critical}`);
-              console.log(`  Warning:  ${summary.warning}`);
-              console.log(`  Info:     ${summary.info}`);
-              if (options.verbose && drifts.length > 0) {
-                console.log("");
-                console.log("Issues:");
-                for (const drift of drifts.slice(0, 10)) {
-                  const sev = drift.severity === "critical" ? "!" : drift.severity === "warning" ? "~" : "i";
-                  const loc = drift.source.location ? ` (${drift.source.location})` : "";
-                  console.log(`  [${sev}] ${drift.source.entityName}: ${drift.message}${loc}`);
-                }
-                if (drifts.length > 10) console.log(`  ... and ${drifts.length - 10} more`);
-              }
-            }
+            printCheckResult(drifts, exitCode, failOn, { limit: options.verbose ? Infinity : undefined });
           }
 
           flushAndExit(exitCode);
+          return;
+        };
+
+        if (actualInputMode !== "project" && !pathTarget) {
+          await runSingleSource();
           return;
         }
 
@@ -377,6 +483,14 @@ export function createCheckCommand(): Command {
           config = auto.config;
           projectRoot = process.cwd();
           log("No config found, using auto-detected settings");
+        }
+
+        // A file in the project that none of its sources read (a .tsx outside
+        // the include globs, a README) would pass without being looked at:
+        // check it on its own, as before. So is a file given --tokens.
+        if (routePathCheck(config, pathTarget, options) === "single-source") {
+          await runSingleSource();
+          return;
         }
 
         // Get staged files if --staged flag is used
@@ -413,6 +527,16 @@ export function createCheckCommand(): Command {
         if (options.staged && stagedFiles.length > 0) {
           drifts = drifts.filter((d) => isFromStagedFile(d, stagedFiles));
           noted = noted.filter((n) => stagedFiles.some((f) => f === n.file || f.endsWith(`/${n.file}`) || n.file.endsWith(`/${f}`)));
+        }
+
+        // `buoy drift check <file or folder>`: that path's findings only.
+        const targetPath = pathTarget ? relative(projectRoot, resolve(pathTarget.root, pathTarget.path)).replace(/\\/g, "/") : "";
+        if (targetPath) {
+          drifts = drifts.filter((d) => {
+            const file = (d.source.location ?? "").replace(/:\d+(?::\d+)?$/, "");
+            return file !== "" && inProjectPath(file, targetPath);
+          });
+          noted = noted.filter((n) => inProjectPath(n.file, targetPath));
         }
 
         // Determine exit code using shared utility
@@ -577,46 +701,23 @@ export function createCheckCommand(): Command {
 
         // Default text format
         if (!options.quiet) {
-          if (exitCode === 0) {
-            if (summary.total === 0) {
-              console.log("+ No drift detected");
-            } else {
-              console.log(
-                `+ Check passed (${summary.total} drift${summary.total !== 1 ? "s" : ""} below threshold)`,
-              );
+          // "Never used" is judged against the last commit: for staged changes,
+          // everything committed; for a path, every committed file outside it.
+          let committedColors = options.staged || targetPath ? committedColorFiles(projectRoot) : null;
+          if (committedColors && targetPath && !options.staged) {
+            for (const [color, files] of committedColors) {
+              for (const file of files) if (inProjectPath(file, targetPath)) files.delete(file);
+              if (files.size === 0) committedColors.delete(color);
             }
-          } else {
-            console.log("x Drift detected");
-            console.log("");
-            console.log(`  Critical: ${summary.critical}`);
-            console.log(`  Warning:  ${summary.warning}`);
-            console.log(`  Info:     ${summary.info}`);
-
-            if (options.verbose) {
-              console.log("");
-              console.log("Issues:");
-              for (const drift of drifts.slice(0, 10)) {
-                const sev =
-                  drift.severity === "critical"
-                    ? "!"
-                    : drift.severity === "warning"
-                      ? "~"
-                      : "i";
-                const loc = drift.source.location
-                  ? ` (${drift.source.location})`
-                  : "";
-                console.log(
-                  `  [${sev}] ${drift.source.entityName}: ${drift.message}${loc}`,
-                );
-              }
-              if (drifts.length > 10) {
-                console.log(`  ... and ${drifts.length - 10} more`);
-              }
-            }
-
-            console.log("");
-            console.log("Run `buoy show drift` for details");
           }
+          printCheckResult(drifts, exitCode, failOn, {
+            tokens: result.tokens,
+            unloadedTokenFiles: result.unloadedTokenFiles,
+            committedColors,
+            scope: targetPath && !options.staged ? "path" : "change",
+            limit: options.verbose ? Infinity : undefined,
+            moreHint: `buoy drift check${options.staged ? " --staged" : ""} --json lists every value`,
+          });
 
           if (noted.length > 0) {
             console.log("");

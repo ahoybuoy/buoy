@@ -106,6 +106,7 @@ export {
 
 export {
   classifyFileContext,
+  isVendoredPath,
   isSvgPaintProperty,
   isDesignDeclaration,
   isTailwindDesignValue,

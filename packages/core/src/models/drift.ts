@@ -95,6 +95,20 @@ export const DriftDetailsSchema = z.object({
   // For repeated-pattern drift type
   occurrences: z.number().optional(),
   locations: z.array(z.string()).optional(),
+  // One entry per hardcoded value when a finding groups several (a
+  // stylesheet's values): the line, what it sets, and the token that holds
+  // exactly that value for that kind of property. `tokenSuggestions` is keyed
+  // by value alone, so a font-size swap would read as a fix for a 10px gap.
+  values: z
+    .array(
+      z.object({
+        line: z.number().optional(),
+        property: z.string(),
+        value: z.string(),
+        token: z.string().optional(),
+      }),
+    )
+    .optional(),
 });
 
 // Drift resolution

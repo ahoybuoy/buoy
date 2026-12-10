@@ -11,9 +11,11 @@ import type {
   DriftSignal,
   Severity,
   DriftSource,
+  HardcodedValue,
 } from "../models/index.js";
 import {
   createDriftId,
+  locationLine,
   normalizeComponentName,
   normalizeTokenName,
   tokensMatch,
@@ -111,6 +113,18 @@ export interface FrameworkInfo {
 
 /** A token suggestion counts as a fix only at an exact (normalised) value match. */
 const EXACT_MATCH = 0.999;
+
+type ValueEntry = NonNullable<DriftSignal["details"]["values"]>[number];
+
+/**
+ * One value of a grouped finding with the token for its own property.
+ * `tokenSuggestions` reads "16px → token" by value alone, so a font-size
+ * token would read as the fix for a 16px padding beside it.
+ */
+function valueEntry(h: HardcodedValue, token: string | undefined): ValueEntry {
+  const line = locationLine(h.location);
+  return { ...(line !== undefined ? { line } : {}), property: h.property, value: h.value, ...(token ? { token } : {}) };
+}
 
 export class SemanticDiffEngine {
   // Caches for O(1) lookups
@@ -629,16 +643,17 @@ export class SemanticDiffEngine {
       const suggestions: string[] = [];
       const tokenReplacements: string[] = [];
       const nearMisses: string[] = [];
+      const values: ValueEntry[] = [];
 
       for (const cv of colorValues) {
         const suggs = tokenSuggestions.get(tokenSuggestionKey(cv.property, cv.value));
-        if (suggs?.length) {
-          const best = suggs[0]!;
-          // Only an exact value is "use this token". A near miss is a different
-          // value (#ef4444 is not a peach token at 92%); say so, offer no fix.
-          if (best.confidence >= EXACT_MATCH) tokenReplacements.push(`${cv.value} → ${best.suggestedToken}`);
-          else if (best.confidence >= 0.9) nearMisses.push(`${cv.value} is close to ${best.suggestedToken} but not the same value`);
-        }
+        const best = suggs?.[0];
+        // Only an exact value is "use this token". A near miss is a different
+        // value (#ef4444 is not a peach token at 92%); say so, offer no fix.
+        const exact = best && best.confidence >= EXACT_MATCH ? best.suggestedToken : undefined;
+        if (exact) tokenReplacements.push(`${cv.value} → ${exact}`);
+        else if (best && best.confidence >= 0.9) nearMisses.push(`${cv.value} is close to ${best.suggestedToken} but not the same value`);
+        values.push(valueEntry(cv, exact));
       }
 
       suggestions.push(
@@ -658,6 +673,7 @@ export class SemanticDiffEngine {
           suggestions,
           affectedFiles: colorValues.map((h) => `${h.property}: ${h.value} (${h.location})`),
           tokenSuggestions: tokenReplacements.length > 0 ? tokenReplacements : undefined,
+          values,
         },
         detectedAt: new Date(),
       });
@@ -668,16 +684,15 @@ export class SemanticDiffEngine {
       const suggestions: string[] = [];
       const tokenReplacements: string[] = [];
       const nearMisses: string[] = [];
+      const values: ValueEntry[] = [];
 
       for (const sv of spacingValues) {
         const suggs = tokenSuggestions.get(tokenSuggestionKey(sv.property, sv.value));
-        if (suggs?.length) {
-          const best = suggs[0]!;
-          // Only an exact value is "use this token". A near miss is a different
-          // value (#ef4444 is not a peach token at 92%); say so, offer no fix.
-          if (best.confidence >= EXACT_MATCH) tokenReplacements.push(`${sv.value} → ${best.suggestedToken}`);
-          else if (best.confidence >= 0.9) nearMisses.push(`${sv.value} is close to ${best.suggestedToken} but not the same value`);
-        }
+        const best = suggs?.[0];
+        const exact = best && best.confidence >= EXACT_MATCH ? best.suggestedToken : undefined;
+        if (exact) tokenReplacements.push(`${sv.value} → ${exact}`);
+        else if (best && best.confidence >= 0.9) nearMisses.push(`${sv.value} is close to ${best.suggestedToken} but not the same value`);
+        values.push(valueEntry(sv, exact));
       }
 
       suggestions.push(
@@ -697,6 +712,7 @@ export class SemanticDiffEngine {
           suggestions,
           affectedFiles: spacingValues.map((h) => `${h.property}: ${h.value} (${h.location})`),
           tokenSuggestions: tokenReplacements.length > 0 ? tokenReplacements : undefined,
+          values,
         },
         detectedAt: new Date(),
       });

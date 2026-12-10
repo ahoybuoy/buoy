@@ -589,6 +589,26 @@ function parseCssProperties(css: string): Array<{ property: string; value: strin
   return results;
 }
 
+/**
+ * The template type of one file. A config holds one `type`, but a repo can
+ * have two template languages (Astro pages next to Razor views): a file whose
+ * extension belongs to exactly one other type (`.astro`, `.cshtml`) is parsed
+ * as that type. Files with the configured type's extension, or one several
+ * types share (`.html`, `.tsx`), keep the configured type.
+ */
+export function templateTypeForFile(file: string, configured: TemplateType): TemplateType {
+  const name = file.toLowerCase();
+  const own = TEMPLATE_CONFIG[configured]?.ext;
+  if (own && name.endsWith(`.${own}`)) return configured;
+  let best: { ext: string; types: string[] } | null = null;
+  for (const [type, { ext }] of Object.entries(TEMPLATE_CONFIG)) {
+    if (!name.endsWith(`.${ext}`)) continue;
+    if (!best || ext.length > best.ext.length) best = { ext, types: [type] };
+    else if (ext.length === best.ext.length) best.types.push(type);
+  }
+  return best && best.types.length === 1 ? (best.types[0] as TemplateType) : configured;
+}
+
 export class TemplateScanner extends SignalAwareScanner<Component, TemplateScannerConfig> {
   async scan(): Promise<ScanResult<Component>> {
     // Clear signals from previous scan
@@ -619,6 +639,7 @@ export class TemplateScanner extends SignalAwareScanner<Component, TemplateScann
   private async parseFile(filePath: string): Promise<Component | null> {
     const content = await readFile(filePath, 'utf-8');
     const relativePath = relative(this.config.projectRoot, filePath);
+    const templateType = templateTypeForFile(relativePath, this.config.templateType);
 
     // Create signal collector for this file (use null for template frameworks not in the core Framework type)
     const signalCollector = createScannerSignalCollector(null, relativePath);
@@ -633,19 +654,19 @@ export class TemplateScanner extends SignalAwareScanner<Component, TemplateScann
     const name = this.extractComponentName(filePath);
 
     // Skip non-component files (layouts, pages, etc.)
-    if (!this.isLikelyComponent(filePath, content)) {
+    if (!this.isLikelyComponent(filePath, content, templateType)) {
       // Still add signals even if we skip the component
       this.addSignals(relativePath, signalCollector.getEmitter());
       return null;
     }
 
-    const dependencies = this.extractDependencies(content, signalCollector);
+    const dependencies = this.extractDependencies(content, signalCollector, templateType);
 
     // Extract props based on template type
-    const props = this.extractProps(content);
+    const props = this.extractProps(content, templateType);
 
     const source: TemplateSource = {
-      type: this.config.templateType,
+      type: templateType,
       path: relativePath,
       exportName: name,
       line: 1,
@@ -655,7 +676,7 @@ export class TemplateScanner extends SignalAwareScanner<Component, TemplateScann
     signalCollector.collectComponentDef(name, 1, {
       propsCount: props.length,
       dependencyCount: dependencies.length,
-      templateType: this.config.templateType,
+      templateType,
     });
 
     // Add this file's signals to the aggregator
@@ -680,8 +701,8 @@ export class TemplateScanner extends SignalAwareScanner<Component, TemplateScann
   /**
    * Extract props from template content based on template type
    */
-  private extractProps(content: string): PropDefinition[] {
-    if (this.config.templateType === 'astro') {
+  private extractProps(content: string, templateType: TemplateType): PropDefinition[] {
+    if (templateType === 'astro') {
       return this.extractAstroProps(content);
     }
     // Other template types could be added here
@@ -888,13 +909,13 @@ export class TemplateScanner extends SignalAwareScanner<Component, TemplateScann
     return name;
   }
 
-  private isLikelyComponent(filePath: string, content: string): boolean {
+  private isLikelyComponent(filePath: string, content: string, templateType: TemplateType): boolean {
     const lowerPath = filePath.toLowerCase();
     const pathParts = lowerPath.split('/');
 
     // For framework-specific file extensions (Astro, Marko),
     // always treat files as components since the extension confirms the framework
-    if (ALWAYS_COMPONENT_TYPES.includes(this.config.templateType)) {
+    if (ALWAYS_COMPONENT_TYPES.includes(templateType)) {
       // For Astro specifically, all .astro files are components (including layouts and pages)
       // They can all be imported and reused
       return true;
@@ -902,8 +923,8 @@ export class TemplateScanner extends SignalAwareScanner<Component, TemplateScann
 
     // For frameworks that use generic .tsx/.ts extensions,
     // validate the file actually uses that framework
-    if (NEEDS_CONTENT_VALIDATION.includes(this.config.templateType)) {
-      const validation = FRAMEWORK_VALIDATION[this.config.templateType];
+    if (NEEDS_CONTENT_VALIDATION.includes(templateType)) {
+      const validation = FRAMEWORK_VALIDATION[templateType];
       if (validation) {
         let matchCount = 0;
         for (const pattern of validation.patterns) {
@@ -960,9 +981,10 @@ export class TemplateScanner extends SignalAwareScanner<Component, TemplateScann
   private extractDependencies(
     content: string,
     signalCollector?: ScannerSignalCollector,
+    templateType: TemplateType = this.config.templateType,
   ): string[] {
     const deps: Set<string> = new Set();
-    const templateConfig = TEMPLATE_CONFIG[this.config.templateType];
+    const templateConfig = TEMPLATE_CONFIG[templateType];
 
     if (!templateConfig) return [];
 

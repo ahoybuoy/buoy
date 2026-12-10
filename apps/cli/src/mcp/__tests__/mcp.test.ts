@@ -35,6 +35,16 @@ describe("value matching", () => {
     expect(findTokensByValue(tokens, "4px", "spacing")).toEqual([]);
   });
 
+  it("reads a colour the way token keys do: 4 and 8 hex digits, opaque alpha", () => {
+    // CodeRabbit on #52: only #fff was expanded, so #FFFF and #ffffffff
+    // found no token although tokenValueKey calls them #ffffff.
+    expect(findTokensByValue(tokens, "#FFFF").map((t) => t.name)).toEqual(["--color-white"]);
+    expect(findTokensByValue(tokens, "#ffffffff").map((t) => t.name)).toEqual(["--color-white"]);
+    expect(findTokensByValue(tokens, "#ffffff80")).toEqual([]);
+    expect(normalizeValue("rgba( 0, 0, 0, .5 )")).toBe(normalizeValue("rgba(0,0,0,.5)"));
+    expect(normalizeValue("rgb(1 23 4)")).not.toBe(normalizeValue("rgb(12 3 4)"));
+  });
+
   it("treats rem and px as the same length at the default root size", () => {
     expect(findTokensByValue(tokens, "0.5rem").map((t) => t.name)).toEqual(["--space-2"]);
   });
@@ -155,6 +165,9 @@ describe("Claude Code hook", () => {
     mkdirSync(join(dir, "node_modules", "x"), { recursive: true });
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "h", dependencies: { react: "18" } }));
     writeFileSync(join(dir, "src", "tokens.css"), ":root { --brand: #2563eb; }\n");
+    // The app loads tokens.css. A stylesheet nothing imports, links or uses is
+    // not a source of fixes: var(--brand) would resolve to nothing.
+    writeFileSync(join(dir, "src", "main.tsx"), 'import "./tokens.css";\n');
     const jsx = 'export const A = () => <div style={{ color: "#2563eb" }} />;\n';
     writeFileSync(join(dir, "src", "deep", "A.tsx"), jsx);
     writeFileSync(join(dir, "node_modules", "x", "A.tsx"), jsx);
