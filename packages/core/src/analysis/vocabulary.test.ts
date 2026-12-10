@@ -199,3 +199,42 @@ describe("vocabularyKindForAnnotation", () => {
     ).toBe("color");
   });
 });
+
+// CodeRabbit on #46: React findings keep the raw style key (backgroundColor,
+// padding, fontSize) in details.values, so those must map to kinds too.
+describe("vocabularyKindForAnnotation with component style keys", () => {
+  const drift = {
+    type: "hardcoded-value",
+    message: 'Component "Card" has 4 hardcoded values',
+    details: {
+      values: [
+        { property: "backgroundColor", value: "#fff", token: "var(--surface)" },
+        { property: "padding", value: "16px", token: "var(--space-4)" },
+        { property: "fontSize", value: "14px", token: "var(--text-sm)" },
+        { property: "borderRadius", value: "8px", token: "var(--radius-md)" },
+        { property: "background-color", value: "#000", token: "var(--ink)" },
+        { property: "marginTop", value: "4px", token: "var(--space-1)" },
+      ],
+    },
+  };
+
+  it.each([
+    ["#fff → var(--surface)", "color"],
+    ["16px → var(--space-4)", "spacing"],
+    ["14px → var(--text-sm)", "type"],
+    ["8px → var(--radius-md)", "radius"],
+    ["#000 → var(--ink)", "color"],
+    ["4px → var(--space-1)", "spacing"],
+  ])("%s is %s", (annotation, kind) => {
+    expect(vocabularyKindForAnnotation(drift, annotation)).toBe(kind);
+  });
+
+  it("falls back to the value itself for an unknown property", () => {
+    expect(
+      vocabularyKindForAnnotation(
+        { type: "hardcoded-value", message: 'Component "X" has 1 hardcoded value', details: { values: [{ property: "mystery", value: "#abc", token: "t" }] } },
+        "#abc → t",
+      ),
+    ).toBe("color");
+  });
+});

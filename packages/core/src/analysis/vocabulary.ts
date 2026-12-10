@@ -272,7 +272,41 @@ export function vocabularyKindForAnnotation(
     const match =
       values.find((v) => v.value === parsed.current && v.token === parsed.token) ??
       values.find((v) => v.value === parsed.current);
-    if (match) return vocabularyKind(match.property);
+    if (match) {
+      const kind = propertyVocabularyKind(match.property);
+      if (kind) return kind;
+      return inferVocabularyKind({ type: drift.type, current: match.value });
+    }
   }
   return inferVocabularyKind({ type: drift.type, message: drift.message });
+}
+
+/**
+ * The vocabulary kind for a style property as scanners record it: stylesheet
+ * words ("colour", "font size"), CSS names (`background-color`) or style-object
+ * keys (`backgroundColor`, `marginTop`). Undefined when the property says
+ * nothing about the kind.
+ */
+export function propertyVocabularyKind(property: string): string | undefined {
+  const known = vocabularyKind(property);
+  if (PHRASE[known]) return known;
+  const p = property
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .replace(/[\s_]+/g, "-")
+    .toLowerCase();
+  if (/radius/.test(p)) return "radius";
+  if (/shadow/.test(p)) return "shadow";
+  if (/z-index/.test(p)) return "zIndex";
+  if (/opacity/.test(p)) return "opacity";
+  if (/font-size/.test(p)) return "type";
+  if (/font-family/.test(p)) return "font-family";
+  if (/font-weight/.test(p)) return "font-weight";
+  if (/line-height/.test(p)) return "line-height";
+  if (/letter-spacing/.test(p)) return "letter-spacing";
+  if (/colou?r|background|fill|stroke/.test(p)) return "color";
+  if (/^border(-(top|right|bottom|left))?(-width)?$/.test(p)) return "border";
+  if (/padding|margin|gap|width|height|inset|^(top|right|bottom|left)$|spacing/.test(p)) return "spacing";
+  if (/duration|easing|transition|animation/.test(p)) return "motion";
+  return undefined;
 }

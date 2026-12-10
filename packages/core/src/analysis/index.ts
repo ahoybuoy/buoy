@@ -126,6 +126,7 @@ export {
   formatVocabularyFixMarkdown,
   inferVocabularyKind,
   vocabularyKindForAnnotation,
+  propertyVocabularyKind,
   parseVocabularyAnnotation,
   vocabularyKind,
   type VocabularyFix,
