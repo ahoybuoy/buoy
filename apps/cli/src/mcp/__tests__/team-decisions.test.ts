@@ -34,6 +34,10 @@ describe("configDecisions", () => {
         { value: "text-[12.5px]", reason: "our caption size", date: "2026-03-02" },
         { value: "4px", reason: "optical", date: "not a date" },
         { value: "8px", reason: "grid", date: "  " },
+        { value: "1px", reason: "no such day", date: "2026-02-30" },
+        { value: "3px", reason: "not a leap day", date: "2026-02-29" },
+        { value: "5px", reason: "leap day", date: "2024-02-29" },
+        { value: "6px", reason: "written out", date: "February 30, 2026" },
       ],
       enforce: [{ type: "hardcoded-color", reason: "tokens only", date: "2024-11-03T18:30:00Z" }],
       promote: [{ value: "#ff3e81", to: "critical", reason: "campaign colour", date: "2025-01-09" }],
@@ -42,6 +46,10 @@ describe("configDecisions", () => {
       "text-[12.5px] (decided 2026-03-02): our caption size",
       "4px: optical",
       "8px: grid",
+      "1px: no such day",
+      "3px: not a leap day",
+      "5px (decided 2024-02-29): leap day",
+      "6px: written out",
     ]);
     expect(out.leaveAlone[0]?.at).toBe(Date.parse("2026-03-02"));
     expect(out.leaveAlone[1]?.at).toBeUndefined();
@@ -139,6 +147,36 @@ describe("fetchCloudDecisions", () => {
     ]);
     expect(merged.leaveAlone).toContain("local-0");
     expect(merged.leaveAlone).not.toContain("local-18");
+  });
+
+  it("ranks a repeated line by its newest stored time without moving it", () => {
+    const caption = { value: "12.5px", reason: "caption", source: "reply" as const };
+    const others = Array.from({ length: 20 }, (_, i) => ({
+      value: `v${i}`, reason: "r", source: "reply" as const, date: "2026-06-01T01:00:00Z",
+    }));
+    const capped = mergeDecisions({ leaveAlone: [], alwaysFlag: [] }, {
+      file: [
+        { ...caption, date: "2026-06-01T00:00:00Z" },
+        { ...caption, date: "2026-06-01T02:00:00Z" },
+        ...others,
+      ],
+      recurring: [],
+    });
+    expect(capped.leaveAlone).toHaveLength(20);
+    expect(capped.leaveAlone[0]).toBe("12.5px in this file (decided 2026-06-01): caption");
+
+    const open = mergeDecisions({ leaveAlone: [], alwaysFlag: [] }, {
+      file: [
+        { value: "a", reason: "r", source: "reply", date: "2026-06-01T00:00:00Z" },
+        { value: "b", reason: "r", source: "reply", date: "2026-06-02" },
+        { value: "a", reason: "r", source: "reply", date: "2026-06-01T02:00:00Z" },
+      ],
+      recurring: [],
+    });
+    expect(open.leaveAlone).toEqual([
+      "a in this file (decided 2026-06-01): r",
+      "b in this file (decided 2026-06-02): r",
+    ]);
   });
 
   it("prefers newer always-flag rules when more than 20 apply", () => {

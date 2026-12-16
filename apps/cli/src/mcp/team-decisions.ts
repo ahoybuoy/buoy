@@ -41,18 +41,45 @@ export interface DecisionLine {
 
 const DECISION_CAP = 20;
 
+const MONTH_NUMBERS: Record<string, number> = {
+  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
+  may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9,
+  oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
+};
+
+/** `Date.parse("2026-02-30")` rolls forward to March. A day that never existed is not a date. */
+function realCalendarDay(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1) return false;
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  return probe.getUTCFullYear() === year && probe.getUTCMonth() === month - 1 && probe.getUTCDate() === day;
+}
+
+/** "February 30, 2026" has a calendar day `Date.parse` will not reject on its own. */
+function namedCalendarDay(value: string): { year: number; month: number; day: number } | undefined {
+  const named = /^([a-z]+)\s+(\d{1,2}),?\s+(\d{4})\b/i.exec(value);
+  if (!named) return undefined;
+  const month = MONTH_NUMBERS[named[1]!.toLowerCase()];
+  if (!month) return undefined;
+  return { year: Number(named[3]), month, day: Number(named[2]) };
+}
+
 /**
- * A calendar day from a stored date string. Empty and unparseable values
- * are not dates: callers leave the line unchanged and do not sort on them.
+ * A calendar day from a stored date string. Empty, unparseable, and impossible
+ * values (30 February) are not dates: callers leave the line unchanged and do
+ * not sort on them.
  */
 function storedDate(value: unknown): { label: string; at: number } | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   if (!trimmed) return undefined;
+  const leading = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T\s])/.exec(trimmed);
+  if (leading && !realCalendarDay(Number(leading[1]), Number(leading[2]), Number(leading[3]))) return undefined;
+  const named = namedCalendarDay(trimmed);
+  if (named && !realCalendarDay(named.year, named.month, named.day)) return undefined;
   const at = Date.parse(trimmed);
   if (Number.isNaN(at)) return undefined;
-  const leading = /^(\d{4}-\d{2}-\d{2})(?:$|[T\s])/.exec(trimmed);
-  return { label: leading?.[1] ?? new Date(at).toISOString().slice(0, 10), at };
+  const label = leading ? `${leading[1]}-${leading[2]}-${leading[3]}` : new Date(at).toISOString().slice(0, 10);
+  return { label, at };
 }
 
 function stamp(body: string, date: unknown, tail: string): DecisionLine {
@@ -81,11 +108,17 @@ function asLine(item: string | DecisionLine): DecisionLine {
 function capDecisions(lines: DecisionLine[], dedupe: boolean): string[] {
   const unique: DecisionLine[] = [];
   if (dedupe) {
-    const seen = new Set<string>();
+    const indexByText = new Map<string, number>();
     for (const line of lines) {
-      if (seen.has(line.text)) continue;
-      seen.add(line.text);
-      unique.push(line);
+      const index = indexByText.get(line.text);
+      if (index === undefined) {
+        indexByText.set(line.text, unique.length);
+        unique.push(line);
+        continue;
+      }
+      // Same rendered line, later stored instant: keep the first position, rank by the newer time.
+      const kept = unique[index]!;
+      if (line.at !== undefined && (kept.at === undefined || line.at > kept.at)) unique[index] = { text: kept.text, at: line.at };
     }
   } else {
     unique.push(...lines);
