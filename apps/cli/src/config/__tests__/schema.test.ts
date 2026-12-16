@@ -50,6 +50,23 @@ describe("experimental config", () => {
     }
   });
 
+  it("keeps an optional decision date and still loads a rule without one", () => {
+    const config = {
+      project: { name: "test" },
+      drift: {
+        ignore: [{ value: "12.5px", reason: "caption", date: "2026-03-02" }, { file: "src/legacy/**" }],
+        enforce: [{ type: "hardcoded-color", reason: "tokens", date: "2024-11-03" }],
+      },
+    };
+    const result = BuoyConfigSchema.safeParse(config);
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.drift.ignore[0]).toMatchObject({ value: "12.5px", date: "2026-03-02" });
+      expect(result.data.drift.ignore[1]).toEqual({ file: "src/legacy/**" });
+      expect(result.data.drift.enforce[0]?.date).toBe("2024-11-03");
+    }
+  });
+
   it("should accept drift.types configuration", () => {
     const config = {
       project: { name: "test" },
