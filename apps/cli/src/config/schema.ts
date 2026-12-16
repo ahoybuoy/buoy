@@ -162,6 +162,8 @@ const DriftRuleFilterFields = {
   component: z.string().optional(),
   token: z.string().optional(),
   value: z.string().optional(),
+  /** When the team made this decision, if they recorded it. Not a filter. */
+  date: z.string().optional(),
 };
 
 // Drift ignore rule — all filter fields optional, multiple = AND
@@ -184,6 +186,8 @@ export const DriftEnforceSchema = z.object({
   component: z.string().optional(),
   token: z.string().optional(),
   value: z.string().optional(),
+  /** When the team made this decision, if they recorded it. Not a filter. */
+  date: z.string().optional(),
   reason: z.string(),
 });
 
