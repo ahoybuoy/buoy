@@ -60,21 +60,33 @@ function repoPath(file: string): string {
   return file.replaceAll("\\", "/").replace(/^\.\//, "");
 }
 
-/** Commit the branch diverged from, so a clean worktree still reports that work. */
+/**
+ * Commit the branch diverged from. Default-branch refs come before the
+ * branch's own upstream: after `git push -u`, @{upstream} is origin/feature
+ * and its merge-base with HEAD is HEAD, which would hide every commit on the branch.
+ */
 function branchPoint(projectRoot: string): string | null {
   if (git(projectRoot, ["rev-parse", "--verify", "-q", "HEAD"]) === null) return null;
+  const head = git(projectRoot, ["rev-parse", "HEAD"])?.trim();
+  const current = git(projectRoot, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim();
   const upstream = git(projectRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])?.trim();
-  const bases = [upstream, "origin/HEAD", "origin/main", "origin/master", "main", "master"].filter(
-    (base): base is string => Boolean(base) && base !== "HEAD",
-  );
+  const ownUpstream = Boolean(upstream && current && (upstream === current || upstream.endsWith(`/${current}`)));
+  const bases = ["origin/HEAD", "origin/main", "origin/master", "main", "master"];
+  if (upstream && upstream !== "HEAD" && !ownUpstream) bases.push(upstream);
   const seen = new Set<string>();
+  let sameAsHead: string | null = null;
   for (const base of bases) {
     if (seen.has(base)) continue;
     seen.add(base);
     const mergeBase = git(projectRoot, ["merge-base", "HEAD", base])?.trim();
-    if (mergeBase) return mergeBase;
+    if (!mergeBase) continue;
+    if (head && mergeBase === head) {
+      sameAsHead = sameAsHead ?? "HEAD";
+      continue;
+    }
+    return mergeBase;
   }
-  return "HEAD";
+  return sameAsHead ?? "HEAD";
 }
 
 function addDiff(changed: Map<string, Set<number> | null>, diff: string | null): void {
@@ -101,7 +113,12 @@ export function branchChangedLines(projectRoot: string): Map<string, Set<number>
   const changed = new Map<string, Set<number> | null>();
   const base = branchPoint(projectRoot);
   if (base) {
+    // Working tree against the base, so line numbers match the files the hook reads.
+    // A staged edit that is still in the worktree is included. Index-only coordinates are not:
+    // the hook scans the worktree, not the index.
     addDiff(changed, git(projectRoot, ["diff", base, "-U0", "--no-color", "--no-ext-diff", "--relative"]));
+  } else {
+    // No commit yet. Staged files are absent from `ls-files --others`, and `git diff --cached` works on an unborn HEAD.
     addDiff(changed, git(projectRoot, ["diff", "--cached", "-U0", "--no-color", "--no-ext-diff", "--relative"]));
   }
   const untracked = git(projectRoot, ["ls-files", "--others", "--exclude-standard", "-z"]);

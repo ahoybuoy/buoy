@@ -372,6 +372,15 @@ describe("install", () => {
       hooks: { Stop: [{ hooks: [{ type: "command", command: "npx -y @buoy-design/cli mcp hook --stop --cloud-only" }] }] },
     });
     expect((custom.hooks as { Stop: unknown[] }).Stop).toHaveLength(1);
+    const flagsFirst = mergeClaudeHook({
+      hooks: {
+        PostToolUse: [{ hooks: [{ type: "command", command: "buoy mcp hook" }] }],
+        Stop: [{ hooks: [{ type: "command", command: "npx -y @buoy-design/cli mcp hook --cloud-only --stop" }] }],
+      },
+    });
+    const flagsHooks = flagsFirst.hooks as { PostToolUse: unknown[]; Stop: unknown[] };
+    expect(flagsHooks.PostToolUse).toHaveLength(1);
+    expect(flagsHooks.Stop).toHaveLength(1);
   });
 
   it("leaves a non-array permissions value untouched", () => {

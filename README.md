@@ -143,8 +143,10 @@ Claude Code (and any MCP client) gets five tools: `context_for_file` (just the t
 `list_design_tokens`, `find_token_for_value`
 (`#1a73e8` → `--color-primary`), `check_ui_against_design_system` (line-level, with the token and an exact line edit)
 and `design_system_context`. Claude Code also gets a `PostToolUse` hook that checks every style
-file it edits, a `Stop` hook that blocks finishing while changed UI files still have drift, and
-deny rules that keep `.buoy.yaml` and `buoy.config.*` from being edited. See [docs/integrations/mcp](https://buoy.design/docs/integrations/mcp).
+file it edits, and a `Stop` hook that checks UI files changed on the branch before Claude finishes.
+The Stop hook sends Claude back while that drift remains, then stops blocking after three failures
+in a session (`--max-tries`). Edits to `.buoy.yaml` and `buoy.config.*` are denied.
+See [docs/integrations/mcp](https://buoy.design/docs/integrations/mcp).
 
 In Claude Code, the plugin bundles all of it: `/plugin marketplace add ahoybuoy/buoy`, then `/plugin install buoy@buoy`.
 To install only the `design-tokens` skill (Claude Code, Codex, Cursor, Windsurf, and others): `npx skills add ahoybuoy/buoy-plugin`.

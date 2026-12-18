@@ -71,8 +71,15 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>;
 }
 
-function isOurHook(entry: unknown, command: string): boolean {
-  return JSON.stringify(entry).includes(command);
+/** A Buoy hook, including `buoy mcp hook` and the npx form this installer writes. */
+function isBuoyHook(entry: unknown): boolean {
+  return JSON.stringify(entry).includes("mcp hook");
+}
+
+/** `--stop` may sit before or after other flags (`--cloud-only --stop`). */
+function isStopHook(entry: unknown): boolean {
+  const text = JSON.stringify(entry);
+  return text.includes("mcp hook") && text.includes("--stop");
 }
 
 /** Append deny rules without dropping allow/ask or duplicating a rule that is already there. */
@@ -101,13 +108,9 @@ export function mergeClaudeHook(
 ): Record<string, unknown> {
   const hooks = asRecord(existing.hooks) ?? {};
   const post = Array.isArray(hooks.PostToolUse) ? [...hooks.PostToolUse] : [];
-  const postPresent = post.some(
-    (entry) =>
-      isOurHook(entry, POST_HOOK_COMMAND) &&
-      !isOurHook(entry, STOP_HOOK_COMMAND),
-  );
+  const postPresent = post.some((entry) => isBuoyHook(entry) && !isStopHook(entry));
   const stop = Array.isArray(hooks.Stop) ? [...hooks.Stop] : [];
-  const stopPresent = stop.some((entry) => isOurHook(entry, STOP_HOOK_COMMAND));
+  const stopPresent = stop.some((entry) => isStopHook(entry));
   return {
     ...existing,
     hooks: {

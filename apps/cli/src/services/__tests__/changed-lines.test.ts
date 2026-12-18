@@ -10,7 +10,7 @@ import { runHook } from "../../mcp/hook.js";
 function repo(): { dir: string; git: (...args: string[]) => void } {
   const dir = mkdtempSync(join(tmpdir(), "buoy-changed-"));
   const git = (...args: string[]) => { execFileSync("git", args, { cwd: dir, stdio: "ignore" }); };
-  git("init", "-q");
+  git("init", "-q", "-b", "main");
   git("config", "user.email", "t@example.com");
   git("config", "user.name", "t");
   return { dir, git };
@@ -77,6 +77,45 @@ describe("changed lines in a real repository", () => {
 
   it("returns null outside a git repository", () => {
     expect(branchChangedLines(mkdtempSync(join(tmpdir(), "buoy-not-git-")))).toBeNull();
+  });
+
+  it("keeps committed branch drift when the upstream is the feature branch itself", () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n}\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    git("checkout", "-q", "-b", "feature");
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n  margin: 13px;\n}\n");
+    git("add", "a.css");
+    git("commit", "-q", "-m", "margin");
+    git("update-ref", "refs/remotes/origin/feature", "HEAD");
+    git("update-ref", "refs/remotes/origin/main", "main");
+    git("config", "branch.feature.remote", "origin");
+    git("config", "branch.feature.merge", "refs/heads/feature");
+    const changed = branchChangedLines(dir);
+    expect([...changed!.get("a.css")!]).toEqual([3]);
+  });
+
+  it("includes staged files before the first commit", () => {
+    const dir = mkdtempSync(join(tmpdir(), "buoy-unborn-"));
+    const git = (...args: string[]) => { execFileSync("git", args, { cwd: dir, stdio: "ignore" }); };
+    git("init", "-q", "-b", "main");
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n}\n");
+    git("add", "a.css");
+    const changed = branchChangedLines(dir);
+    expect(changed!.get("a.css")!.size).toBeGreaterThan(0);
+  });
+
+  it("does not treat index-only line numbers as working-tree lines", () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n}\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    writeFileSync(join(dir, "a.css"), "/* note */\n.a {\n  color: #111111;\n}\n");
+    git("add", "a.css");
+    git("restore", "--source=HEAD", "--worktree", "--", "a.css");
+    const changed = branchChangedLines(dir);
+    expect(changed!.has("a.css")).toBe(false);
   });
 
   it("judge scope skips values outside the changed lines without noting them", () => {
