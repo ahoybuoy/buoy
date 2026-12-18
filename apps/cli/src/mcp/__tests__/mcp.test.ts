@@ -1,12 +1,13 @@
-import { describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DesignToken, DriftSignal } from "@buoy-design/core";
 import { checkDrift, findRepoRoot, findTokensByValue, normalizeValue, toIssue } from "../project.js";
 import { applyFileIgnoreRules, extractFileSignals, issuesFromSignals, lineEdit, type FileIssue } from "../file-check.js";
-import { cursorHookOutput, filePathFromHookPayload, formatHookFeedback, hookErrorLine, isStyleFile, parseCursorHookPayload, runHook } from "../hook.js";
-import { installClient, mergeClaudeHook, mergeMcpServers } from "../install.js";
+import { cursorHookOutput, emitHookResult, filePathFromHookPayload, formatHookFeedback, HOOK_DRIFT_STDOUT, hookErrorLine, hookOutput, isStyleFile, parseCursorHookPayload, runHook } from "../hook.js";
+import { CLAUDE_CONFIG_DENY, installClient, mergeClaudeHook, mergeMcpServers } from "../install.js";
+import { createMcpCommand } from "../../commands/mcp.js";
 import { cssVariableFor, withCssVariableAliases } from "../../scan/token-aliases.js";
 
 function token(name: string, value: DesignToken["value"], category: DesignToken["category"]): DesignToken {
@@ -184,6 +185,8 @@ describe("Claude Code hook", () => {
     const result = await runHook(join(dir, "src", "deep"), "A.tsx");
     expect(result.exitCode).toBe(2);
     expect(result.message).toContain("var(--brand)");
+    expect(result.stdout?.trim().length).toBeGreaterThan(0);
+    expect(result.stdout?.toLowerCase()).not.toContain("no such file");
   }, 60_000);
 
   it("reports paths it could not find instead of calling them clean", async () => {
@@ -226,6 +229,57 @@ describe("Claude Code hook", () => {
     const dir = repoWithTokens();
     expect(await runHook(dir, "node_modules/x/A.tsx")).toEqual({ exitCode: 0, message: null });
     expect(await runHook(join(dir, "src"), "/elsewhere/A.tsx")).toEqual({ exitCode: 0, message: null });
+  }, 60_000);
+
+  function swallowWrite(bucket?: string[]) {
+    return ((chunk: unknown, encoding?: unknown, cb?: unknown) => {
+      bucket?.push(String(chunk));
+      const done = typeof encoding === "function" ? encoding : cb;
+      if (typeof done === "function") (done as () => void)();
+      return true;
+    }) as typeof process.stdout.write;
+  }
+
+  it("prints a non-empty stdout line on exit 2 even when stderr says no such file", async () => {
+    expect(hookOutput({ exitCode: 2, message: "Not checked, no such file: src/Missing.tsx", stdout: null }).stdout).toBe(HOOK_DRIFT_STDOUT);
+    expect(hookOutput({ exitCode: 2, message: "can't open", stdout: "  \n" }).stdout).toBe(HOOK_DRIFT_STDOUT);
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const outSpy = vi.spyOn(process.stdout, "write").mockImplementation(swallowWrite(stdout));
+    const errSpy = vi.spyOn(process.stderr, "write").mockImplementation(swallowWrite(stderr));
+    try {
+      await emitHookResult({ exitCode: 2, message: "Not checked, no such file: src/Missing.tsx", stdout: null });
+    } finally {
+      outSpy.mockRestore();
+      errSpy.mockRestore();
+    }
+    expect(stdout.join("").trim()).toBe(HOOK_DRIFT_STDOUT);
+    expect(stdout.join("").toLowerCase()).not.toContain("no such file");
+    expect(stderr.join("")).toContain("no such file");
+  });
+
+  it("the hook command writes that stdout line before exiting 2", async () => {
+    const dir = repoWithTokens();
+    const cwd = process.cwd();
+    const stdout: string[] = [];
+    const outSpy = vi.spyOn(process.stdout, "write").mockImplementation(swallowWrite(stdout));
+    const errSpy = vi.spyOn(process.stderr, "write").mockImplementation(swallowWrite());
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`exit:${code ?? 0}`);
+    }) as typeof process.exit);
+    process.chdir(dir);
+    try {
+      const program = createMcpCommand();
+      program.exitOverride();
+      await expect(program.parseAsync(["node", "buoy", "hook", "--file", "src/deep/A.tsx"])).rejects.toThrow("exit:2");
+    } finally {
+      process.chdir(cwd);
+      outSpy.mockRestore();
+      errSpy.mockRestore();
+      exitSpy.mockRestore();
+    }
+    expect(stdout.join("").trim().length).toBeGreaterThan(0);
+    expect(stdout.join("").toLowerCase()).not.toContain("no such file");
   }, 60_000);
 });
 
@@ -278,7 +332,62 @@ describe("install", () => {
     expect(merged.extra).toBe(1);
     const once = mergeClaudeHook({ hooks: { PostToolUse: [{ matcher: "Bash", hooks: [] }] } });
     const twice = mergeClaudeHook(once);
-    expect((twice.hooks as { PostToolUse: unknown[] }).PostToolUse).toHaveLength(2);
+    const hooks = twice.hooks as { PostToolUse: unknown[]; Stop: unknown[] };
+    expect(hooks.PostToolUse).toHaveLength(2);
+    expect(hooks.Stop).toHaveLength(1);
+    expect((twice.permissions as { deny: string[] }).deny).toEqual([...CLAUDE_CONFIG_DENY]);
+  });
+
+  it("merges the Stop hook and config deny rules without duplicating or dropping existing settings", () => {
+    const existing = {
+      model: "opus",
+      hooks: {
+        SessionStart: [{ hooks: [{ type: "command", command: "echo hi" }] }],
+        PostToolUse: [{ matcher: "Bash", hooks: [] }],
+        Stop: [{ hooks: [{ type: "command", command: "echo stop" }] }],
+      },
+      permissions: { allow: ["Bash"], deny: ["Read(./.env)"], defaultMode: "acceptEdits" },
+    };
+    const once = mergeClaudeHook(existing);
+    const twice = mergeClaudeHook(once);
+    const hooks = twice.hooks as {
+      SessionStart: unknown[];
+      PostToolUse: unknown[];
+      Stop: Array<{ hooks: Array<{ command: string }> }>;
+    };
+    const permissions = twice.permissions as { allow: string[]; deny: string[]; defaultMode: string };
+    expect(twice.model).toBe("opus");
+    expect(hooks.SessionStart).toHaveLength(1);
+    expect(hooks.PostToolUse).toHaveLength(2);
+    expect(hooks.Stop).toHaveLength(2);
+    expect(hooks.Stop.map((entry) => entry.hooks[0]?.command)).toEqual([
+      "echo stop",
+      "npx -y @buoy-design/cli mcp hook --stop",
+    ]);
+    expect(JSON.stringify(hooks.PostToolUse)).not.toContain("--stop");
+    expect(permissions.allow).toEqual(["Bash"]);
+    expect(permissions.defaultMode).toBe("acceptEdits");
+    expect(permissions.deny).toEqual(["Read(./.env)", ...CLAUDE_CONFIG_DENY]);
+    const custom = mergeClaudeHook({
+      hooks: { Stop: [{ hooks: [{ type: "command", command: "npx -y @buoy-design/cli mcp hook --stop --cloud-only" }] }] },
+    });
+    expect((custom.hooks as { Stop: unknown[] }).Stop).toHaveLength(1);
+    const flagsFirst = mergeClaudeHook({
+      hooks: {
+        PostToolUse: [{ hooks: [{ type: "command", command: "buoy mcp hook" }] }],
+        Stop: [{ hooks: [{ type: "command", command: "npx -y @buoy-design/cli mcp hook --cloud-only --stop" }] }],
+      },
+    });
+    const flagsHooks = flagsFirst.hooks as { PostToolUse: unknown[]; Stop: unknown[] };
+    expect(flagsHooks.PostToolUse).toHaveLength(1);
+    expect(flagsHooks.Stop).toHaveLength(1);
+  });
+
+  it("leaves a non-array permissions value untouched", () => {
+    const merged = mergeClaudeHook({ permissions: "nope", extra: 1 });
+    expect(merged.permissions).toBe("nope");
+    expect(merged.extra).toBe(1);
+    expect((merged.hooks as { Stop: unknown[] }).Stop).toHaveLength(1);
   });
 
   it("writes the files for claude and cursor into the project", () => {
@@ -290,7 +399,23 @@ describe("install", () => {
     const settings = JSON.parse(readFileSync(join(dir, ".claude/settings.json"), "utf8"));
     expect(settings.permissions.allow).toEqual(["Bash"]);
     expect(JSON.stringify(settings.hooks.PostToolUse)).toContain("mcp hook");
+    expect(JSON.stringify(settings.hooks.PostToolUse)).not.toContain("--stop");
+    expect(settings.hooks.Stop).toHaveLength(1);
+    expect(settings.hooks.Stop[0].hooks[0].command).toBe("npx -y @buoy-design/cli mcp hook --stop");
+    expect(settings.permissions.deny).toEqual([...CLAUDE_CONFIG_DENY]);
     expect(JSON.parse(readFileSync(join(dir, ".mcp.json"), "utf8")).mcpServers.buoy.args).toContain("serve");
+    installClient("claude", dir);
+    const again = JSON.parse(readFileSync(join(dir, ".claude/settings.json"), "utf8"));
+    expect(again.hooks.PostToolUse).toHaveLength(settings.hooks.PostToolUse.length);
+    expect(again.hooks.Stop).toHaveLength(1);
+    expect(again.permissions.deny).toEqual([...CLAUDE_CONFIG_DENY]);
+    expect(again.permissions.allow).toEqual(["Bash"]);
+  });
+
+  it("skips Claude settings when --no-hook is set", () => {
+    const dir = mkdtempSync(join(tmpdir(), "buoy-mcp-nohook-"));
+    expect(installClient("claude", dir, { hook: false }).files).toEqual([".mcp.json"]);
+    expect(existsSync(join(dir, ".claude/settings.json"))).toBe(false);
   });
 });
 

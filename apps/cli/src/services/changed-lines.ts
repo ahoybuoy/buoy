@@ -55,3 +55,79 @@ export function fileChangedLines(projectRoot: string, file: string): Set<number>
   if (diff === null) return null;
   return addedLinesFromDiff(diff).get(rel) ?? new Set<number>();
 }
+
+function repoPath(file: string): string {
+  return file.replaceAll("\\", "/").replace(/^\.\//, "");
+}
+
+/**
+ * Commit the branch diverged from. Default-branch refs come before the
+ * branch's own upstream: after `git push -u`, @{upstream} is origin/feature
+ * and its merge-base with HEAD is HEAD, which would hide every commit on the branch.
+ */
+function branchPoint(projectRoot: string): string | null {
+  if (git(projectRoot, ["rev-parse", "--verify", "-q", "HEAD"]) === null) return null;
+  const head = git(projectRoot, ["rev-parse", "HEAD"])?.trim();
+  const current = git(projectRoot, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim();
+  const upstream = git(projectRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])?.trim();
+  const ownUpstream = Boolean(upstream && current && (upstream === current || upstream.endsWith(`/${current}`)));
+  const bases = ["origin/HEAD", "origin/main", "origin/master", "main", "master"];
+  if (upstream && upstream !== "HEAD" && !ownUpstream) bases.push(upstream);
+  const seen = new Set<string>();
+  let sameAsHead: string | null = null;
+  for (const base of bases) {
+    if (seen.has(base)) continue;
+    seen.add(base);
+    const mergeBase = git(projectRoot, ["merge-base", "HEAD", base])?.trim();
+    if (!mergeBase) continue;
+    if (head && mergeBase === head) {
+      sameAsHead = sameAsHead ?? "HEAD";
+      continue;
+    }
+    return mergeBase;
+  }
+  return sameAsHead ?? "HEAD";
+}
+
+function addDiff(changed: Map<string, Set<number> | null>, diff: string | null): void {
+  if (!diff) return;
+  for (const [file, lines] of addedLinesFromDiff(diff)) {
+    const key = repoPath(file);
+    const existing = changed.get(key);
+    if (existing === null) continue;
+    if (!existing) {
+      changed.set(key, new Set(lines));
+      continue;
+    }
+    for (const line of lines) existing.add(line);
+  }
+}
+
+/**
+ * Lines changed on this branch: commits since the base, plus staged, unstaged,
+ * and untracked files. A null set means an untracked file (every line is new).
+ * Null means this directory is not a git repository.
+ */
+export function branchChangedLines(projectRoot: string): Map<string, Set<number> | null> | null {
+  if (git(projectRoot, ["rev-parse", "--is-inside-work-tree"]) === null) return null;
+  const changed = new Map<string, Set<number> | null>();
+  const base = branchPoint(projectRoot);
+  if (base) {
+    // Working tree against the base, so line numbers match the files the hook reads.
+    // A staged edit that is still in the worktree is included. Index-only coordinates are not:
+    // the hook scans the worktree, not the index.
+    addDiff(changed, git(projectRoot, ["diff", base, "-U0", "--no-color", "--no-ext-diff", "--relative"]));
+  } else {
+    // No commit yet. Staged files are absent from `ls-files --others`, and `git diff --cached` works on an unborn HEAD.
+    addDiff(changed, git(projectRoot, ["diff", "--cached", "-U0", "--no-color", "--no-ext-diff", "--relative"]));
+  }
+  const untracked = git(projectRoot, ["ls-files", "--others", "--exclude-standard", "-z"]);
+  if (untracked) {
+    for (const file of untracked.split("\0")) {
+      if (!file) continue;
+      const key = repoPath(file);
+      if (!changed.has(key)) changed.set(key, null);
+    }
+  }
+  return changed;
+}
