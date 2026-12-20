@@ -33,6 +33,16 @@ describe("addedLinesFromDiff", () => {
     expect([...addedLinesFromDiff(diff).get("src/a.css")!]).toEqual([3, 11, 12]);
     expect(addedLinesFromDiff(diff).has("old.css")).toBe(false);
   });
+
+  it("decodes paths git quotes: non-ASCII bytes, quotes and backslashes", () => {
+    const diff = [
+      '+++ "b/src/caf\\303\\251.css"',
+      "@@ -1 +1 @@",
+      '+++ "b/a\\"b\\\\c\\t.css"',
+      "@@ -2 +2 @@",
+    ].join("\n");
+    expect([...addedLinesFromDiff(diff).keys()]).toEqual(["src/café.css", 'a"b\\c\t.css']);
+  });
 });
 
 describe("changed lines in a real repository", () => {
@@ -47,6 +57,20 @@ describe("changed lines in a real repository", () => {
     expect([...stagedChangedLines(dir)!.get("a.css")!]).toEqual([3]);
     writeFileSync(join(dir, "new.css"), ".n { color: #222222; }\n");
     expect(fileChangedLines(dir, "new.css")).toBeNull(); // untracked: every line is new
+  });
+
+  it("finds changes in a file with a non-ASCII name", () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, "café.css"), ".a {\n  color: #111111;\n}\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    git("checkout", "-q", "-b", "feature");
+    writeFileSync(join(dir, "café.css"), ".a {\n  color: #111111;\n  margin: 13px;\n}\n");
+    expect([...fileChangedLines(dir, "café.css")!]).toEqual([3]);
+    git("add", ".");
+    expect([...stagedChangedLines(dir)!.get("café.css")!]).toEqual([3]);
+    git("commit", "-q", "-m", "edit");
+    expect([...branchChangedLines(dir)!.get("café.css")!]).toEqual([3]);
   });
 
   it("collects staged, unstaged, and untracked lines, and commits since the base branch", () => {

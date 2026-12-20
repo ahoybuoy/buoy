@@ -6,13 +6,30 @@
 import { execFileSync } from "node:child_process";
 import { isAbsolute, relative } from "node:path";
 
+const ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
+
+/**
+ * Git wraps a path in quotes when it holds non-ASCII bytes, quotes, backslashes
+ * or control characters, e.g. "b/caf\303\251.css". Octal escapes are UTF-8 bytes.
+ */
+function unquoteGitPath(path: string): string {
+  if (path.length < 2 || !path.startsWith('"') || !path.endsWith('"')) return path;
+  const parts: Buffer[] = [];
+  for (const [token, octal, escape] of path.slice(1, -1).matchAll(/\\([0-3][0-7]{2})|\\(.)|[^\\]+/g)) {
+    if (octal) parts.push(Buffer.from([parseInt(octal, 8)]));
+    else if (escape && escape in ESCAPES) parts.push(Buffer.from([ESCAPES[escape]!]));
+    else parts.push(Buffer.from(token));
+  }
+  return Buffer.concat(parts).toString("utf8");
+}
+
 /** Lines added or modified per file (new-side line numbers), from `git diff -U0` output. */
 export function addedLinesFromDiff(diff: string): Map<string, Set<number>> {
   const result = new Map<string, Set<number>>();
   let current: Set<number> | null = null;
   for (const line of diff.split("\n")) {
     if (line.startsWith("+++ ")) {
-      const path = line.slice(4).trim();
+      const path = unquoteGitPath(line.slice(4).trim());
       if (path === "/dev/null") { current = null; continue; }
       const rel = path.replace(/^b\//, "");
       current = result.get(rel) ?? new Set<number>();
