@@ -84,26 +84,20 @@ function repoPath(file: string): string {
  */
 function branchPoint(projectRoot: string): string | null {
   if (git(projectRoot, ["rev-parse", "--verify", "-q", "HEAD"]) === null) return null;
-  const head = git(projectRoot, ["rev-parse", "HEAD"])?.trim();
   const current = git(projectRoot, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim();
   const upstream = git(projectRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])?.trim();
-  const ownUpstream = Boolean(upstream && current && (upstream === current || upstream.endsWith(`/${current}`)));
-  const bases = ["origin/HEAD", "origin/main", "origin/master", "main", "master"];
-  if (upstream && upstream !== "HEAD" && !ownUpstream) bases.push(upstream);
-  const seen = new Set<string>();
-  let sameAsHead: string | null = null;
+  // The configured name is exact: origin/releases/feature is not the upstream copy of `feature`.
+  const upstreamBranch = git(projectRoot, ["config", "--get", `branch.${current}.merge`])?.trim();
+  const ownUpstream = upstreamBranch === `refs/heads/${current}`;
+  const bases = ["origin/HEAD", "origin/main", "origin/master", "main", "master"].filter((base) => base !== current);
+  if (upstream && !ownUpstream) bases.push(upstream);
   for (const base of bases) {
-    if (seen.has(base)) continue;
-    seen.add(base);
+    // A merge-base equal to HEAD is a real answer: the branch has no commits of its own.
+    // Trying the next ref could pick a stale local main and report other people's drift.
     const mergeBase = git(projectRoot, ["merge-base", "HEAD", base])?.trim();
-    if (!mergeBase) continue;
-    if (head && mergeBase === head) {
-      sameAsHead = sameAsHead ?? "HEAD";
-      continue;
-    }
-    return mergeBase;
+    if (mergeBase) return mergeBase;
   }
-  return sameAsHead ?? "HEAD";
+  return "HEAD";
 }
 
 function addDiff(changed: Map<string, Set<number> | null>, diff: string | null): void {
@@ -128,15 +122,13 @@ function addDiff(changed: Map<string, Set<number> | null>, diff: string | null):
 export function branchChangedLines(projectRoot: string): Map<string, Set<number> | null> | null {
   if (git(projectRoot, ["rev-parse", "--is-inside-work-tree"]) === null) return null;
   const changed = new Map<string, Set<number> | null>();
-  const base = branchPoint(projectRoot);
+  // Before the first commit there is no base, so compare with git's empty tree.
+  const base = branchPoint(projectRoot) ?? git(projectRoot, ["hash-object", "-t", "tree", "--stdin"])?.trim();
   if (base) {
     // Working tree against the base, so line numbers match the files the hook reads.
     // A staged edit that is still in the worktree is included. Index-only coordinates are not:
     // the hook scans the worktree, not the index.
     addDiff(changed, git(projectRoot, ["diff", base, "-U0", "--no-color", "--no-ext-diff", "--relative"]));
-  } else {
-    // No commit yet. Staged files are absent from `ls-files --others`, and `git diff --cached` works on an unborn HEAD.
-    addDiff(changed, git(projectRoot, ["diff", "--cached", "-U0", "--no-color", "--no-ext-diff", "--relative"]));
   }
   const untracked = git(projectRoot, ["ls-files", "--others", "--exclude-standard", "-z"]);
   if (untracked) {

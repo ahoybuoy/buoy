@@ -71,15 +71,37 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>;
 }
 
-/** A Buoy hook, including `buoy mcp hook` and the npx form this installer writes. */
-function isBuoyHook(entry: unknown): boolean {
-  return JSON.stringify(entry).includes("mcp hook");
+const BUOY_EXECUTABLE = /(^|\/)(buoy|ahoybuoy|@buoy-design\/cli)(@[^/]+)?$/;
+
+/**
+ * Arguments of each `buoy mcp hook` call in a hook entry, one list per call.
+ * Reads shell words, so text that only mentions the command does not count.
+ */
+function buoyHookCalls(entry: unknown): string[][] {
+  const hooks = asRecord(entry)?.hooks;
+  if (!Array.isArray(hooks)) return [];
+  const calls: string[][] = [];
+  for (const hook of hooks) {
+    const command = asRecord(hook)?.command;
+    if (typeof command !== "string") continue;
+    // Split on ; & | and newlines outside quotes, then into words.
+    for (const part of command.match(/(?:"[^"]*"|'[^']*'|[^"';&|\n])+/g) ?? []) {
+      const words = (part.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []).map((word) => word.replace(/["']/g, ""));
+      const at = words.findIndex((word, i) => BUOY_EXECUTABLE.test(word) && words[i + 1] === "mcp" && words[i + 2] === "hook");
+      if (at >= 0) calls.push(words.slice(at + 3));
+    }
+  }
+  return calls;
+}
+
+/** The PostToolUse form: a Buoy hook call without `--stop`. */
+function isPostHook(entry: unknown): boolean {
+  return buoyHookCalls(entry).some((args) => !args.includes("--stop"));
 }
 
 /** `--stop` may sit before or after other flags (`--cloud-only --stop`). */
 function isStopHook(entry: unknown): boolean {
-  const text = JSON.stringify(entry);
-  return text.includes("mcp hook") && text.includes("--stop");
+  return buoyHookCalls(entry).some((args) => args.includes("--stop"));
 }
 
 /** Append deny rules without dropping allow/ask or duplicating a rule that is already there. */
@@ -108,7 +130,7 @@ export function mergeClaudeHook(
 ): Record<string, unknown> {
   const hooks = asRecord(existing.hooks) ?? {};
   const post = Array.isArray(hooks.PostToolUse) ? [...hooks.PostToolUse] : [];
-  const postPresent = post.some((entry) => isBuoyHook(entry) && !isStopHook(entry));
+  const postPresent = post.some((entry) => isPostHook(entry));
   const stop = Array.isArray(hooks.Stop) ? [...hooks.Stop] : [];
   const stopPresent = stop.some((entry) => isStopHook(entry));
   return {

@@ -130,6 +130,42 @@ describe("changed lines in a real repository", () => {
     expect(changed!.get("a.css")!.size).toBeGreaterThan(0);
   });
 
+  it("includes unstaged lines added to a staged file before the first commit", () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n}\n");
+    git("add", "a.css");
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n  margin: 13px;\n}\n");
+    expect([...branchChangedLines(dir)!.get("a.css")!]).toEqual([1, 2, 3, 4]);
+  });
+
+  it("uses an upstream that only ends in the branch's own name", () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n}\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    git("remote", "add", "origin", "https://example.com/r.git");
+    git("update-ref", "refs/remotes/origin/releases/feature", "HEAD");
+    git("checkout", "-q", "-b", "feature");
+    git("branch", "-q", "-D", "main");
+    git("config", "branch.feature.remote", "origin");
+    git("config", "branch.feature.merge", "refs/heads/releases/feature");
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n  margin: 13px;\n}\n");
+    git("commit", "-q", "-a", "-m", "margin");
+    expect([...branchChangedLines(dir)!.get("a.css")!]).toEqual([3]);
+  });
+
+  it("ignores default-branch commits when local main is behind origin/main", () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n}\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    git("checkout", "-q", "-b", "feature");
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n  margin: 13px;\n}\n");
+    git("commit", "-q", "-a", "-m", "someone else's change on main");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    expect(branchChangedLines(dir)!.size).toBe(0);
+  });
+
   it("does not treat index-only line numbers as working-tree lines", () => {
     const { dir, git } = repo();
     writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n}\n");

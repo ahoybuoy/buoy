@@ -338,6 +338,30 @@ describe("install", () => {
     expect((twice.permissions as { deny: string[] }).deny).toEqual([...CLAUDE_CONFIG_DENY]);
   });
 
+  it("reads --stop only from the Buoy command itself", () => {
+    const hook = (command: string) => ({ type: "command", command });
+    const commands = (entries: unknown) => JSON.stringify(entries).match(/@buoy-design\/cli mcp hook[^"]*/g) ?? [];
+
+    const mentioned = mergeClaudeHook({
+      hooks: { Stop: [{ hooks: [hook("echo 'run buoy mcp hook --stop'")] }] },
+    }).hooks as Record<string, unknown[]>;
+    expect(commands(mentioned.Stop)).toEqual(["@buoy-design/cli mcp hook --stop"]);
+
+    const grouped = mergeClaudeHook({
+      hooks: { PostToolUse: [{ matcher: "Edit", hooks: [hook("buoy mcp hook"), hook("echo --stop")] }] },
+    }).hooks as Record<string, unknown[]>;
+    expect(grouped.PostToolUse).toHaveLength(1);
+
+    for (const command of [
+      "buoy mcp hook --cloud-only --stop",
+      'cd "$CLAUDE_PROJECT_DIR" && npx -y @buoy-design/cli@latest mcp hook --stop',
+      '"$CLAUDE_PROJECT_DIR"/node_modules/.bin/buoy mcp hook --stop',
+    ]) {
+      const { Stop } = mergeClaudeHook({ hooks: { Stop: [{ hooks: [hook(command)] }] } }).hooks as Record<string, unknown[]>;
+      expect(Stop).toHaveLength(1);
+    }
+  });
+
   it("merges the Stop hook and config deny rules without duplicating or dropping existing settings", () => {
     const existing = {
       model: "opus",
