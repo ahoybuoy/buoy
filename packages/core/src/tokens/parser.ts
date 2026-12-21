@@ -53,6 +53,11 @@ function hasNestedProperty(obj: unknown, prop: string): boolean {
 export function parseTokenFile(content: string): DesignToken[] {
   const json = JSON.parse(content) as JsonObject;
 
+  // Valid JSON can be null, a primitive, or an array. Only objects are token files.
+  if (json === null || typeof json !== 'object') {
+    return [];
+  }
+
   if (Object.keys(json).length === 0) {
     return [];
   }
@@ -315,25 +320,36 @@ function parseTokenValue(rawValue: string | number | JsonObject, category: Token
  */
 function parseDimension(rawValue: string | number | JsonObject): { value: number; unit: 'px' | 'rem' | 'em' } {
   if (typeof rawValue === 'number') {
-    return { value: rawValue, unit: 'px' };
+    return { value: Number.isFinite(rawValue) ? rawValue : 0, unit: 'px' };
   }
 
-  if (typeof rawValue === 'object' && 'value' in rawValue) {
+  // `typeof null === 'object'`, and `'value' in null` throws.
+  if (rawValue !== null && typeof rawValue === 'object' && !Array.isArray(rawValue) && 'value' in rawValue) {
+    const numeric = Number(rawValue.value);
     return {
-      value: Number(rawValue.value),
-      unit: (rawValue.unit as 'px' | 'rem' | 'em') || 'px',
+      value: Number.isFinite(numeric) ? numeric : 0,
+      unit: normalizeDimensionUnit(rawValue.unit),
     };
+  }
+
+  if (rawValue === null || typeof rawValue === 'object') {
+    return { value: 0, unit: 'px' };
   }
 
   const str = String(rawValue);
   const match = str.match(/^([\d.]+)(px|rem|em)?$/);
 
   if (match) {
+    const value = parseFloat(match[1] || '0');
     return {
-      value: parseFloat(match[1] || '0'),
+      value: Number.isFinite(value) ? value : 0,
       unit: (match[2] as 'px' | 'rem' | 'em') || 'px',
     };
   }
 
   return { value: 0, unit: 'px' };
+}
+
+function normalizeDimensionUnit(unit: unknown): 'px' | 'rem' | 'em' {
+  return unit === 'rem' || unit === 'em' || unit === 'px' ? unit : 'px';
 }
