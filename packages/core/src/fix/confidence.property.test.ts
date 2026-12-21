@@ -141,6 +141,12 @@ describe("scoreColorConfidence properties", () => {
     expect(result.level).toBe("exact");
   });
 
+  it("does not treat a transparent token as an exact match for an opaque color", () => {
+    const result = scoreColorConfidence("#000000", colorToken("#00000000"));
+    expect(result.level).not.toBe("exact");
+    expect(result.score).toBeLessThan(100);
+  });
+
   it("orders score bands strictly: exact > high > medium > low", () => {
     fc.assert(
       fc.property(hex6Arb, hex6Arb, hex6Arb, (tokenHex, left, right) => {

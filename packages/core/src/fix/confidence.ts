@@ -25,7 +25,9 @@ export function scoreColorConfidence(
   }
 
   const normalizedOriginal = normalizeColor(original);
-  const tokenHex = normalizeColor(token.value.hex);
+  // Expand shorthand on the token, but keep alpha. Stripping it would treat a
+  // transparent token as an exact replacement for an opaque hardcoded color.
+  const tokenHex = normalizeTokenHex(token.value.hex);
 
   // Exact match
   if (normalizedOriginal === tokenHex) {
@@ -187,6 +189,20 @@ export function scoreConfidence(
 }
 
 // Helper functions
+
+/**
+ * Normalize a token hex for comparison without dropping alpha.
+ * `#000` becomes `#000000`; `#00000000` stays distinct from `#000000`.
+ */
+function normalizeTokenHex(color: string): string {
+  const trimmed = color.trim().toLowerCase();
+
+  if (/^#[0-9a-f]{3}$/i.test(trimmed)) {
+    return `#${trimmed[1]}${trimmed[1]}${trimmed[2]}${trimmed[2]}${trimmed[3]}${trimmed[3]}`;
+  }
+
+  return trimmed;
+}
 
 /**
  * Normalize color to lowercase hex

@@ -183,4 +183,35 @@ describe('compareTokens properties', () => {
       ['id-b', 'id-b'],
     ]);
   });
+
+  it('does not report drift for identical shadow values matched by identity', () => {
+    const shadow = {
+      type: 'shadow' as const,
+      x: 0,
+      y: 1,
+      blur: 2,
+      spread: 0,
+      color: '#000000',
+    };
+    const design = [
+      {
+        ...makeToken('shadow-1', 'shadow.sm', { type: 'raw', value: 'unused' }),
+        category: 'shadow' as const,
+        value: shadow,
+      },
+    ];
+    const code = [
+      {
+        ...makeToken('shadow-1', 'elevation-sm', { type: 'raw', value: 'unused' }),
+        category: 'shadow' as const,
+        value: shadow,
+      },
+    ];
+
+    const result = compareTokens(design, code);
+
+    expect(result.matches).toHaveLength(1);
+    expect(result.matches[0]?.valueDrift).toBe(false);
+    expect(result.summary.matchedWithDrift).toBe(0);
+  });
 });

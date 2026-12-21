@@ -12,8 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `compareTokens` now matches tokens by identity first so self-comparison stays reflexive when several tokens share a name
+- `compareTokens` treats identical shadow, typography, and border values as equal when scoring drift
 - `parseTokenFile` no longer throws on `null` dimension values and keeps spacing values finite with valid units
-- `scoreColorConfidence` normalizes token hex values so 3-digit and 6-digit shorthand compare as the same color
+- `scoreColorConfidence` expands 3-digit token hex without treating alpha-bearing tokens as opaque exact matches
 
 ## [0.4.1] - 2026-08-01
 

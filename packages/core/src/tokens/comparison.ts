@@ -1,7 +1,7 @@
 // Token comparison - compares design tokens from different sources
 // Supports cascading matching: exact name → value match → fuzzy match
 
-import type { DesignToken, TokenValue } from '../models/token.js';
+import { tokensMatch, type DesignToken, type TokenValue } from '../models/token.js';
 
 export type MatchType = 'exact' | 'value' | 'fuzzy';
 
@@ -99,7 +99,7 @@ export function compareTokens(
         designToken,
         codeToken,
         designToken.name === codeToken.name ? 'exact' : 'fuzzy',
-        !valuesEqual(designToken.value, codeToken.value),
+        !tokensMatch(designToken.value, codeToken.value),
       );
     }
   }
@@ -114,7 +114,7 @@ export function compareTokens(
         designToken,
         codeToken,
         'exact',
-        !valuesEqual(designToken.value, codeToken.value),
+        !tokensMatch(designToken.value, codeToken.value),
       );
     }
   }
@@ -156,7 +156,7 @@ export function compareTokens(
           designToken,
           codeToken,
           matchType: 'fuzzy',
-          valueDrift: !valuesEqual(designToken.value, codeToken.value),
+          valueDrift: !tokensMatch(designToken.value, codeToken.value),
         });
         matchedCodeTokenIds.add(codeToken.id);
         matchedDesignTokenIds.add(designToken.id);
@@ -216,25 +216,4 @@ function getValueKey(value: TokenValue): string {
     return `raw:${value.value}`;
   }
   return `unknown:${JSON.stringify(value)}`;
-}
-
-/**
- * Check if two token values are equal
- */
-function valuesEqual(a: TokenValue, b: TokenValue): boolean {
-  if (a.type !== b.type) return false;
-
-  if (a.type === 'color' && b.type === 'color') {
-    return a.hex.toLowerCase() === b.hex.toLowerCase();
-  }
-
-  if (a.type === 'spacing' && b.type === 'spacing') {
-    return a.value === b.value && a.unit === b.unit;
-  }
-
-  if (a.type === 'raw' && b.type === 'raw') {
-    return a.value === b.value;
-  }
-
-  return false;
 }
