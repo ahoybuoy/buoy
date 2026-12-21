@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Property-based tests for token comparison, token parsing, color confidence scoring, and drift aggregation in `@buoy-design/core`
+
+### Fixed
+- `compareTokens` now matches tokens by identity first so self-comparison stays reflexive when several tokens share a name
+- `parseTokenFile` no longer throws on `null` dimension values and keeps spacing values finite with valid units
+- `scoreColorConfidence` normalizes token hex values so 3-digit and 6-digit shorthand compare as the same color
+
 ## [0.4.1] - 2026-08-01
 
 ### Fixed

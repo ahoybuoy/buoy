@@ -61,6 +61,7 @@
     "zod": "^3.24.1"
   },
   "devDependencies": {
+    "fast-check": "^4.11.1",
     "typescript": "^5.7.2"
   }
 }

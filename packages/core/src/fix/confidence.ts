@@ -25,7 +25,7 @@ export function scoreColorConfidence(
   }
 
   const normalizedOriginal = normalizeColor(original);
-  const tokenHex = token.value.hex.toLowerCase();
+  const tokenHex = normalizeColor(token.value.hex);
 
   // Exact match
   if (normalizedOriginal === tokenHex) {
