@@ -32,6 +32,8 @@ export interface TailwindScannerConfig {
   detectClassPatterns?: boolean;
   /** Whether to scan for @apply directives in CSS files (default: true) */
   scanApplyDirectives?: boolean;
+  /** Design-system tokens for arbitrary-value fix suggestions. */
+  designTokens?: Array<{ name: string; category?: string; value: { type: string; hex?: string } }>;
 }
 
 /**
@@ -302,6 +304,7 @@ export class TailwindScanner {
         themeColors: themeColorMap(result.tokens),
         themeSizes: themeSizeMap(result.tokens),
         replacedScales: await new TailwindConfigParser(this.config.projectRoot).replacedScales(),
+        designTokens: this.config.designTokens,
       });
 
       // One pass: the signals are built from the same values (it used to scan twice).

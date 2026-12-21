@@ -82,7 +82,35 @@ const STYLE_PROPERTIES: Record<string, HardcodedValue["type"]> = {
   border: "border",
   borderWidth: "border",
   borderRadius: "border",
+  outline: "border",
 };
+
+/** Mantine / Chakra style-prop shorthands written as JSX attributes. */
+const STYLE_PROP_ALIASES: Record<string, HardcodedValue["type"]> = {
+  c: "color",
+  bg: "color",
+  bd: "border",
+  p: "spacing",
+  px: "spacing",
+  py: "spacing",
+  pt: "spacing",
+  pr: "spacing",
+  pb: "spacing",
+  pl: "spacing",
+  m: "spacing",
+  mx: "spacing",
+  my: "spacing",
+  mt: "spacing",
+  mr: "spacing",
+  mb: "spacing",
+  ml: "spacing",
+  gap: "spacing",
+  fz: "fontSize",
+  radius: "border",
+  rounded: "border",
+};
+
+const COLOR_IN_VALUE = /#[0-9a-fA-F]{3,8}\b|rgba?\([^)]+\)|hsla?\([^)]+\)|oklch\([^)]+\)/g;
 
 export interface ReactScannerConfig extends ScannerConfig {
   designSystemPackage?: string;
@@ -603,10 +631,48 @@ export class ReactComponentScanner extends SignalAwareScanner<
       }
     }
 
+    // Status maps (`const DOT = { online: '#16a34a' }`) sit outside the
+    // component body; attach their colours to the component that reads them.
+    this.attachModuleColorMaps(components, sourceFile);
+
     // Add this file's signals to the aggregator
     this.addSignals(relativePath, signalCollector.getEmitter());
 
     return components;
+  }
+
+  private attachModuleColorMaps(components: Component[], sourceFile: ts.SourceFile): void {
+    const maps = new Map<string, HardcodedValue[]>();
+    for (const statement of sourceFile.statements) {
+      if (!ts.isVariableStatement(statement)) continue;
+      for (const decl of statement.declarationList.declarations) {
+        if (!ts.isIdentifier(decl.name) || !decl.initializer || !ts.isObjectLiteralExpression(decl.initializer)) continue;
+        const values: HardcodedValue[] = [];
+        for (const prop of decl.initializer.properties) {
+          if (!ts.isPropertyAssignment(prop)) continue;
+          for (const lit of literalValues(prop.initializer, sourceFile)) {
+            if (!this.isHardcodedColor(lit.value)) continue;
+            values.push({
+              type: "color",
+              value: lit.value,
+              property: prop.name.getText(sourceFile),
+              location: `line ${lit.line}`,
+            });
+          }
+        }
+        if (values.length > 0) maps.set(decl.name.text, values);
+      }
+    }
+    if (maps.size === 0) return;
+    for (const component of components) {
+      const text = sourceFile.text;
+      const extra: HardcodedValue[] = [];
+      for (const [name, values] of maps) {
+        if (new RegExp(`\\b${name}\\b`).test(text.slice(text.indexOf(component.name)))) extra.push(...values);
+      }
+      if (extra.length === 0) continue;
+      component.metadata.hardcodedValues = groupRepeats([...(component.metadata.hardcodedValues ?? []), ...extra]);
+    }
   }
 
   /**
@@ -1256,23 +1322,31 @@ export class ReactComponentScanner extends SignalAwareScanner<
           hardcoded.push(...styleValues);
         }
 
-        // Direct color/size props like color="#fff" or size={16}
+        // Direct color/size props like color="#fff" or size={16}, including
+        // Mantine shorthands (c, bg, p, fz, radius).
+        const aliasType = STYLE_PROP_ALIASES[attrName];
         if (
-          ["color", "bg", "backgroundColor", "fill", "stroke"].includes(
-            attrName,
-          )
+          aliasType ||
+          ["color", "bg", "backgroundColor", "fill", "stroke"].includes(attrName)
         ) {
-          for (const { value, line } of this.getJsxAttributeValues(n, sourceFile)) {
-            if (!this.isHardcodedColor(value)) continue;
+          const valueType = aliasType ?? "color";
+          for (const lit of this.getJsxAttributeValues(n, sourceFile)) {
+            const value = lit.numeric && valueType !== "color" ? `${lit.value}px` : lit.value;
+            if (valueType === "color") {
+              if (!this.isHardcodedColor(value)) continue;
+            } else if (valueType === "border") {
+              if (!this.isHardcodedSpacing(value) && !this.isHardcodedColor(value)) continue;
+            } else if (!this.isHardcodedSpacing(value)) {
+              continue;
+            }
             hardcoded.push({
-              type: "color",
+              type: valueType === "border" && this.isHardcodedSpacing(value) ? "border" : valueType === "border" ? "color" : valueType,
               value,
               property: attrName,
-              location: `line ${line}`,
+              location: `line ${lit.line}`,
               elements: [elementId],
             });
-            // Emit signal for hardcoded color
-            signalCollector?.collectFromValue(value, attrName, line);
+            signalCollector?.collectFromValue(value, attrName, lit.line);
           }
         }
 
@@ -1282,16 +1356,16 @@ export class ReactComponentScanner extends SignalAwareScanner<
             attrName,
           )
         ) {
-          for (const { value, line } of this.getJsxAttributeValues(n, sourceFile)) {
+          for (const lit of this.getJsxAttributeValues(n, sourceFile)) {
+            const value = lit.numeric ? `${lit.value}px` : lit.value;
             if (!this.isHardcodedSpacing(value)) continue;
             hardcoded.push({
               type: "spacing",
               value,
               property: attrName,
-              location: `line ${line}`,
+              location: `line ${lit.line}`,
             });
-            // Emit signal for hardcoded spacing
-            signalCollector?.collectFromValue(value, attrName, line);
+            signalCollector?.collectFromValue(value, attrName, lit.line);
           }
         }
       }
@@ -1322,17 +1396,45 @@ export class ReactComponentScanner extends SignalAwareScanner<
 
           if (valueType && prop.initializer) {
             // Every value the expression can take: ternary and &&/|| branches, template parts.
-            for (const { value, line } of literalValues(prop.initializer, sourceFile)) {
+            for (const lit of literalValues(prop.initializer, sourceFile)) {
+              const value = lit.numeric && (valueType === "spacing" || valueType === "fontSize" || valueType === "border")
+                ? `${lit.value}px`
+                : lit.value;
+              // Shorthand values (`2px solid #fafaf8`) carry a colour the
+              // whole-string check would miss.
+              if (valueType === "border" || valueType === "shadow" || valueType === "color") {
+                for (const color of colorsInValue(value)) {
+                  values.push({
+                    type: "color",
+                    value: color,
+                    property: propName,
+                    location: `line ${lit.line}`,
+                    ...(elementId ? { elements: [elementId] } : {}),
+                  });
+                  signalCollector?.collectFromValue(color, propName, lit.line);
+                }
+              }
+              if (valueType === "border" && /radius/i.test(propName)) {
+                if (!this.isHardcodedSpacing(value)) continue;
+                values.push({
+                  type: "border",
+                  value,
+                  property: propName,
+                  location: `line ${lit.line}`,
+                  ...(elementId ? { elements: [elementId] } : {}),
+                });
+                signalCollector?.collectFromValue(value, propName, lit.line);
+                continue;
+              }
               if (!this.isHardcodedValue(value, valueType)) continue;
               values.push({
                 type: valueType,
                 value,
                 property: propName,
-                location: `line ${line}`,
+                location: `line ${lit.line}`,
                 ...(elementId ? { elements: [elementId] } : {}),
               });
-              // Emit signal for the hardcoded value
-              signalCollector?.collectFromValue(value, propName, line);
+              signalCollector?.collectFromValue(value, propName, lit.line);
             }
           }
         }
@@ -1434,4 +1536,10 @@ export class ReactComponentScanner extends SignalAwareScanner<
       FONT_SIZE_PATTERNS.some((p) => p.test(value))
     );
   }
+}
+
+/** Hex / functional colours written inside a shorthand (`2px solid #fff`). */
+function colorsInValue(value: string): string[] {
+  if (/^#[0-9a-fA-F]{3,8}$/.test(value.trim())) return [];
+  return [...value.matchAll(COLOR_IN_VALUE)].map((m) => m[0]!);
 }

@@ -203,6 +203,17 @@ export function fixedValueTokens<T extends DesignToken>(tokens: T[]): T[] {
   return tokens.filter((token) => (values.get(token.name)?.size ?? 0) <= 1);
 }
 
+/**
+ * Tokens a hardcoded literal may be rewritten to. Semantic aliases stay
+ * eligible even when a dark theme gives the same name another value: the
+ * point of the alias is to follow that theme. A CSS variable that is white
+ * only in light mode is still withheld.
+ */
+export function suggestableTokens<T extends DesignToken>(tokens: T[]): T[] {
+  const fixed = new Set(fixedValueTokens(tokens).map((token) => token.id));
+  return tokens.filter((token) => fixed.has(token.id) || (token.aliases?.length ?? 0) > 0);
+}
+
 // Units a design length, duration, angle or ratio is written in.
 const NUMBER_WITH_UNIT = /^[+-]?(\d+\.?\d*|\.\d+)(px|r?em|%|v(h|w|min|max)|[dls]v([hw]|min|max)|cq([whib]|min|max)|ch|ex|lh|pt|pc|cm|mm|fr|m?s|deg|rad|grad|turn)?$/i;
 const HEX_COLOR = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;

@@ -8,6 +8,7 @@ import type { DriftSignal, DesignToken } from '../models/index.js';
 import type { Fix, FixGeneratorOptions, ConfidenceLevel } from '../models/fix.js';
 import { createFixId, meetsConfidenceThreshold } from '../models/fix.js';
 import { scoreConfidence } from './confidence.js';
+import { compareTokenPreference, resolveTokenAliases } from '../tokens/aliases.js';
 
 /**
  * Supported fix types for V1
@@ -186,7 +187,7 @@ function findBestTokenMatch(
   driftType: string,
   tokens: DesignToken[]
 ): { token: DesignToken; confidence: ReturnType<typeof scoreConfidence> } | null {
-  const relevantTokens = filterTokensByType(tokens, driftType);
+  const relevantTokens = filterTokensByType(resolveTokenAliases(tokens), driftType);
   if (relevantTokens.length === 0) return null;
 
   let bestMatch: {
@@ -196,7 +197,11 @@ function findBestTokenMatch(
 
   for (const token of relevantTokens) {
     const confidence = scoreConfidence(value, token, driftType);
-    if (!bestMatch || confidence.score > bestMatch.confidence.score) {
+    if (
+      !bestMatch ||
+      confidence.score > bestMatch.confidence.score ||
+      (confidence.score === bestMatch.confidence.score && compareTokenPreference(token, bestMatch.token) < 0)
+    ) {
       bestMatch = { token, confidence };
     }
   }

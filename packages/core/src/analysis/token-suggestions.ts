@@ -3,7 +3,8 @@
  * for hardcoded values in components.
  */
 import type { DesignToken } from "../models/index.js";
-import { fixedValueTokens } from "../models/index.js";
+import { suggestableTokens } from "../models/index.js";
+import { compareTokenPreference, resolveTokenAliases } from "../tokens/aliases.js";
 import { TOKEN_SUGGESTION_CONFIG } from "./config.js";
 
 /** What kind of decision a size value or token encodes. */
@@ -81,6 +82,7 @@ export class TokenSuggestionService {
 
     if (!normalizedInput) return suggestions;
 
+    tokens = resolveTokenAliases(tokens);
     for (const token of tokens) {
       if (token.value.type !== "color") continue;
 
@@ -98,12 +100,9 @@ export class TokenSuggestionService {
       }
     }
 
-    // Sort by confidence (stable: alphabetical tiebreaker) and return top suggestions
+    // Sort by confidence, then semantic-over-primitive, then name.
     return suggestions
-      .sort((a, b) => {
-        const diff = b.confidence - a.confidence;
-        return diff !== 0 ? diff : a.suggestedToken.localeCompare(b.suggestedToken);
-      })
+      .sort((a, b) => compareSuggestions(a, b, tokens))
       .slice(0, maxSuggestions);
   }
 
@@ -121,6 +120,7 @@ export class TokenSuggestionService {
 
     if (normalizedInput === null) return suggestions;
 
+    tokens = resolveTokenAliases(tokens);
     for (const token of tokens) {
       // Skip tokens that don't match the category filter when provided
       if (options?.categoryFilter && token.category !== options.categoryFilter) continue;
@@ -163,12 +163,9 @@ export class TokenSuggestionService {
       }
     }
 
-    // Sort by confidence (stable: alphabetical tiebreaker) and return top suggestions
+    // Sort by confidence, then semantic-over-primitive, then name.
     return suggestions
-      .sort((a, b) => {
-        const diff = b.confidence - a.confidence;
-        return diff !== 0 ? diff : a.suggestedToken.localeCompare(b.suggestedToken);
-      })
+      .sort((a, b) => compareSuggestions(a, b, tokens))
       .slice(0, maxSuggestions);
   }
 
@@ -184,9 +181,10 @@ export class TokenSuggestionService {
     }>,
     allTokens: DesignToken[],
   ): Map<string, TokenSuggestion[]> {
-    // A token that changes value (a dark theme, a media query) is never a fix
-    // for a fixed literal; the cloud's suggestion builder applies the same rule.
-    const tokens = fixedValueTokens(allTokens);
+    // Resolve DTCG aliases first so a semantic token can match the hex it
+    // points at. Semantic aliases stay eligible when a dark theme changes
+    // them; a CSS variable that is white only in light mode does not.
+    const tokens = suggestableTokens(resolveTokenAliases(allTokens));
     // Keyed by tokenSuggestionKey(property, value).
     const suggestions = new Map<string, TokenSuggestion[]>();
 
@@ -197,11 +195,13 @@ export class TokenSuggestionService {
         tokenSuggestions = this.findColorTokenSuggestions(hv.value, tokens);
       } else if (hv.type === "fontSize") {
         // For font sizes, prefer typography tokens over spacing tokens
-        tokenSuggestions = this.findSpacingTokenSuggestions(hv.value, tokens, undefined, { categoryFilter: "typography" });
+        tokenSuggestions = this.findSpacingTokenSuggestions(hv.value, tokens, undefined, { families: ["typography"] });
         if (tokenSuggestions.length === 0) {
           // No typography tokens match — don't fall back to spacing tokens
           // since suggesting --spacing-3-5 for a 14px font-size is misleading
         }
+      } else if (hv.type === "border" || /radius/i.test(hv.property)) {
+        tokenSuggestions = this.findSpacingTokenSuggestions(hv.value, tokens, undefined, { families: ["radius"] });
       } else if (hv.type === "spacing") {
         // Only offer a token that encodes the same kind of decision as the
         // property: padding/margin/gap take spacing steps, border-radius takes
@@ -423,4 +423,53 @@ export class TokenSuggestionService {
         return value;
     }
   }
+}
+
+function compareSuggestions(a: TokenSuggestion, b: TokenSuggestion, tokens: DesignToken[]): number {
+  const diff = b.confidence - a.confidence;
+  if (diff !== 0) return diff;
+  const tokenA = tokens.find((t) => t.name === a.suggestedToken);
+  const tokenB = tokens.find((t) => t.name === b.suggestedToken);
+  if (tokenA && tokenB) return compareTokenPreference(tokenA, tokenB);
+  return a.suggestedToken.localeCompare(b.suggestedToken);
+}
+
+/**
+ * Neighbours of a size that sits between two scale steps, e.g. 5px between
+ * radius.sm (4) and radius.md (6). Empty when an exact token exists.
+ */
+export function sizeNeighbors(
+  value: string,
+  tokens: DesignToken[],
+  family: "spacing" | "radius" | "typography" | "sizing",
+): TokenSuggestion[] {
+  const service = new TokenSuggestionService();
+  const px = service.normalizeSpacing(value);
+  if (px === null) return [];
+  const resolved = resolveTokenAliases(tokens);
+  const candidates: Array<TokenSuggestion & { px: number }> = [];
+  for (const token of resolved) {
+    if (tokenSizeFamily(token) !== family && !(family === "typography" && token.category === "typography")) continue;
+    let tokenPx: number | null = null;
+    let display = "";
+    if (token.value.type === "spacing") {
+      tokenPx = service.toPx(token.value.value, token.value.unit);
+      display = `${token.value.value}${token.value.unit}`;
+    } else if (token.value.type === "raw") {
+      tokenPx = service.normalizeSpacing(String(token.value.value));
+      display = String(token.value.value);
+    }
+    if (tokenPx === null) continue;
+    if (tokenPx === px) return [];
+    candidates.push({
+      hardcodedValue: value,
+      suggestedToken: token.name,
+      tokenValue: display,
+      confidence: 1 - Math.abs(px - tokenPx) / Math.max(px, tokenPx, 1),
+      px: tokenPx,
+    });
+  }
+  const below = candidates.filter((c) => c.px < px).sort((a, b) => b.px - a.px)[0];
+  const above = candidates.filter((c) => c.px > px).sort((a, b) => a.px - b.px)[0];
+  return [below, above].filter((c): c is TokenSuggestion & { px: number } => Boolean(c)).map(({ px: _px, ...rest }) => rest);
 }

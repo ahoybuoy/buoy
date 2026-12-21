@@ -15,7 +15,7 @@ import type {
   CssTokenSource,
   TypeScriptTokenSource,
 } from "@buoy-design/core";
-import { createTokenId, isDesignValueLiteral, isVendoredPath, tokenValueKey } from "@buoy-design/core";
+import { createTokenId, isDesignValueLiteral, isVendoredPath, resolveTokenAliases, tokenValueKey } from "@buoy-design/core";
 import { glob } from "glob";
 import { readFile } from "fs/promises";
 import { relative, extname } from "path";
@@ -220,7 +220,7 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
       }
     }
 
-    const tokens = foldStylesheetTwins(Array.from(tokenMap.values()));
+    const tokens = resolveTokenAliases(foldStylesheetTwins(Array.from(tokenMap.values())));
     const stats: ScanStats = {
       filesScanned: scannedFiles.size,
       itemsFound: tokens.length,
@@ -577,21 +577,31 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
       key: name,
     };
 
-    const tokenValue = this.parseTokenValue(type, rawValue);
+    const category = this.refineCategoryFromName(name, this.normalizeCategory(type));
+    const tokenValue = this.parseTokenValue(category === "typography" || category === "border" ? type : category, rawValue);
 
     return {
       id: createTokenId(source, name),
       name,
-      category: this.normalizeCategory(type),
+      category,
       value: tokenValue,
       source,
       aliases: [],
       usedBy: [],
       metadata: {
-        description: value.description as string | undefined,
+        description: (value.description || value.$description) as string | undefined,
+        deprecated: (value.deprecated || value.$deprecated) as boolean | undefined,
       },
       scannedAt: new Date(),
     };
+  }
+
+  /** DTCG `dimension` is spacing unless the path names a radius or a font size. */
+  private refineCategoryFromName(name: string, category: TokenCategory): TokenCategory {
+    const n = name.toLowerCase();
+    if (/font-?size|fontsize/.test(n)) return "typography";
+    if (/radius|rounded/.test(n)) return "border";
+    return category;
   }
 
   private async parseCssVariables(filePath: string): Promise<DesignToken[]> {

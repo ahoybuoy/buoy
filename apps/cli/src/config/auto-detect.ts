@@ -490,6 +490,8 @@ export async function findTokenFiles(projectRoot: string): Promise<string[]> {
     '**/design-tokens.json',
     '**/.tokens.json',
     '**/style-dictionary/**/*.json',
+    // DTCG token folders (Clementine: packages/tokens/src/primitives.json)
+    '**/tokens/**/*.json',
 
     // Tailwind config (extract theme)
     'tailwind.config.js',

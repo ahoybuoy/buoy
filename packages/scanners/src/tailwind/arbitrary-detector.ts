@@ -1,4 +1,4 @@
-import { exactTailwindClass, type ThemeSizes } from './exact-class.js';
+import { exactTailwindClass, normalizeHexColor, type ThemeSizes } from './exact-class.js';
 import { readFileSync } from 'fs';
 import { glob } from 'glob';
 import { relative } from 'path';
@@ -33,6 +33,8 @@ export interface ArbitraryDetectorConfig {
   themeSizes?: ThemeSizes;
   /** Default scales the project replaced, whose classes don't exist there. */
   replacedScales?: ReadonlySet<string>;
+  /** Design-system tokens, used when no Tailwind theme key maps the value. */
+  designTokens?: Array<{ name: string; category?: string; value: { type: string; hex?: string; value?: unknown; unit?: string } }>;
 }
 
 /** A value used in this many files is a de facto step: propose it, don't snap it. */
@@ -1095,6 +1097,7 @@ export class ArbitraryValueDetector {
       themeColors: this.config.themeColors,
       themeSizes: this.config.themeSizes,
       replaced: this.config.replacedScales,
+      designTokens: this.config.designTokens,
       filesUsing: repeated,
     });
 
@@ -1140,7 +1143,7 @@ export function arbitraryValueKind(fullClass: string): { kind: string; fix: stri
  */
 export function describeArbitraryValues(
   values: ArbitraryValue[],
-  options: { themeColors?: Map<string, string>; themeSizes?: ThemeSizes; replaced?: ReadonlySet<string>; filesUsing?: (v: ArbitraryValue) => number } = {},
+  options: { themeColors?: Map<string, string>; themeSizes?: ThemeSizes; replaced?: ReadonlySet<string>; filesUsing?: (v: ArbitraryValue) => number; designTokens?: Array<{ name: string; category?: string; value: { type: string; hex?: string; value?: unknown; unit?: string } }> } = {},
 ): { message: string; fix: string; tokenSuggestions: string[]; proposals: string[] } {
   const classes = [...new Set(values.map((v) => baseClass(v.fullClass)))];
   const kinds = [...new Set(values.map((v) => arbitraryValueKind(v.fullClass).kind))];
@@ -1154,7 +1157,7 @@ export function describeArbitraryValues(
   const exactAsWritten = new Map<string, string>();
   for (const v of values) {
     const cls = baseClass(v.fullClass);
-    const swap = exactTailwindClass(v.fullClass, { themeColors: options.themeColors, themeSizes: options.themeSizes, replaced: options.replaced });
+    const swap = tailwindFixClass(v, options);
     if (swap) {
       exactAsWritten.set(v.fullClass, swap);
       if (!exact.has(cls)) exact.set(cls, baseClass(swap));
@@ -1187,4 +1190,54 @@ export function describeArbitraryValues(
 /** The class without variant prefixes (`md:hover:pt-[4px]` -> `pt-[4px]`). */
 function baseClass(fullClass: string): string {
   return fullClass.replace(/^(?:(?:[^[\]:]|\[[^\]]*\])*:)*/, '');
+}
+
+/**
+ * A class the file can take as written: a Tailwind theme class when one
+ * maps the value, otherwise `bg-[var(--color-blue-6)]` for a design token.
+ * Never `bg-color.blue.6`.
+ */
+function tailwindFixClass(
+  value: ArbitraryValue,
+  options: { themeColors?: Map<string, string>; themeSizes?: ThemeSizes; replaced?: ReadonlySet<string>; filesUsing?: (v: ArbitraryValue) => number; designTokens?: Array<{ name: string; category?: string; value: { type: string; hex?: string; value?: unknown; unit?: string } }> } = {},
+): string | null {
+  const tokens = options.designTokens ?? [];
+  const utility = baseClass(value.fullClass).replace(/-\[.*$/, "");
+  const cssVar = (name: string) => (name.startsWith("--") ? name : `--${name.replace(/\./g, "-")}`);
+  const hex = normalizeHexColor(value.value);
+  if (hex && tokens.length > 0) {
+    const matches = tokens.filter((t) => t.value.type === "color" && t.value.hex && normalizeHexColor(t.value.hex) === hex);
+    matches.sort((a, b) => {
+      const prim = (n: string) => (/^(color|palette)[.-]/i.test(n.replace(/^--/, "")) ? 1 : 0);
+      return prim(a.name) - prim(b.name) || a.name.localeCompare(b.name);
+    });
+    const token = matches[0];
+    if (token) return `${utility}-[var(${cssVar(token.name)})]`;
+  }
+  const px = /^(-?\d*\.?\d+)px$/.exec(value.value.trim());
+  if (px && tokens.length > 0) {
+    const wanted = parseFloat(px[1]!);
+    const family = /^rounded/.test(utility) ? "radius" : utility === "text" ? "font" : "spacing";
+    const matches = tokens.filter((t) => {
+      const n = t.name.toLowerCase();
+      if (family === "radius" && !/radius|rounded/.test(n)) return false;
+      if (family === "font" && !/font-?size|fontsize/.test(n) && t.category !== "typography") return false;
+      if (family === "spacing" && (/radius|rounded|font/.test(n) || t.category === "typography" || t.category === "border")) return false;
+      if (t.value.type === "spacing" && typeof t.value.value === "number") {
+        const tokenPx = t.value.unit === "rem" || t.value.unit === "em" ? t.value.value * 16 : t.value.value;
+        return tokenPx === wanted;
+      }
+      if (t.value.type === "raw" && typeof t.value.value === "string") {
+        const m = /^(-?\d*\.?\d+)(px|rem)?$/.exec(t.value.value.trim());
+        if (!m) return false;
+        const tokenPx = m[2] === "rem" ? parseFloat(m[1]!) * 16 : parseFloat(m[1]!);
+        return tokenPx === wanted;
+      }
+      return false;
+    });
+    matches.sort((a, b) => a.name.localeCompare(b.name));
+    const token = matches[0];
+    if (token) return `${utility}-[var(${cssVar(token.name)})]`;
+  }
+  return exactTailwindClass(value.fullClass, { themeColors: options.themeColors, themeSizes: options.themeSizes, replaced: options.replaced });
 }
