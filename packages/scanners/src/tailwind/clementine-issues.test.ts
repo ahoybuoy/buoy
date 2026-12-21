@@ -60,6 +60,7 @@ describe("issue #22: Tailwind fix suggestions are valid classes", () => {
     expect(joined).not.toMatch(/bg-color\.blue\.6/);
     expect(joined).not.toMatch(/text-color\.gray\.9/);
     expect(joined).toMatch(/bg-\[var\(--color-blue-6\)\]/);
+    expect(joined).not.toMatch(/hover:/);
     expect(joined).toMatch(/text-\[var\(--color-gray-9\)\]/);
   });
 
@@ -70,5 +71,14 @@ describe("issue #22: Tailwind fix suggestions are valid classes", () => {
       { designTokens: [{ name: "spacing.md", category: "spacing", value: { type: "spacing", value: 16, unit: "px" } }] },
     );
     expect(described.tokenSuggestions.join("\n")).toMatch(/p-\[var\(--spacing-md\)\]/);
+  });
+
+  it("keeps variants and opacity on a token class", async () => {
+    const { describeArbitraryValues } = await import("./arbitrary-detector.js");
+    const described = describeArbitraryValues(
+      [{ type: "color", value: "#2563eb", fullClass: "hover:bg-[#2563eb]/50", file: "a.tsx", line: 1, column: 1 }],
+      { replaced: new Set(["colors"]), designTokens: [{ name: "color.blue.6", category: "color", value: { type: "color", hex: "#2563eb" } }] },
+    );
+    expect(described.tokenSuggestions[0]).toBe("hover:bg-[#2563eb]/50 → hover:bg-[var(--color-blue-6)]/50");
   });
 });

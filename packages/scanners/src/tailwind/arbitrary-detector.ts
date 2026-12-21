@@ -1199,45 +1199,90 @@ function baseClass(fullClass: string): string {
  */
 function tailwindFixClass(
   value: ArbitraryValue,
-  options: { themeColors?: Map<string, string>; themeSizes?: ThemeSizes; replaced?: ReadonlySet<string>; filesUsing?: (v: ArbitraryValue) => number; designTokens?: Array<{ name: string; category?: string; value: { type: string; hex?: string; value?: unknown; unit?: string } }> } = {},
+  options: { themeColors?: Map<string, string>; themeSizes?: ThemeSizes; replaced?: ReadonlySet<string>; designTokens?: Array<{ name: string; category?: string; aliases?: string[]; value: { type: string; hex?: string; value?: unknown; unit?: string } }> },
 ): string | null {
+  const parts = arbitraryParts(value.fullClass);
+  if (!parts) return null;
+  const exactOptions = { themeColors: options.themeColors, themeSizes: options.themeSizes, replaced: options.replaced };
+  const hex = normalizeHexColor(parts.value);
+  if (hex && options.themeColors?.has(hex)) return exactTailwindClass(value.fullClass, exactOptions);
+  const px = lengthPx(parts.value);
+  if (px !== null && themeSizeHas(options.themeSizes, parts.utility, px)) return exactTailwindClass(value.fullClass, exactOptions);
+
   const tokens = options.designTokens ?? [];
-  const utility = baseClass(value.fullClass).replace(/-\[.*$/, "");
-  const cssVar = (name: string) => (name.startsWith("--") ? name : `--${name.replace(/\./g, "-")}`);
-  const hex = normalizeHexColor(value.value);
-  if (hex && tokens.length > 0) {
-    const matches = tokens.filter((t) => t.value.type === "color" && t.value.hex && normalizeHexColor(t.value.hex) === hex);
+  const cssName = (token: { name: string; aliases?: string[] }): string | null => {
+    if (token.name.startsWith("--")) return token.name;
+    if (token.name.startsWith("$")) return null;
+    const aliased = token.aliases?.find((name) => name.startsWith("--"));
+    if (aliased) return aliased;
+    return `--${token.name.replace(/\./g, "-")}`;
+  };
+  const build = (name: string, lengthHint: boolean) =>
+    `${parts.prefix}${parts.important}${parts.utility}-[${lengthHint ? "length:" : ""}var(${name})]${parts.modifier}${parts.importantAfter}`;
+
+  if (hex) {
+    const matches = tokens.filter((t) => t.value.type === "color" && t.value.hex && normalizeHexColor(t.value.hex) === hex && cssName(t));
     matches.sort((a, b) => {
       const prim = (n: string) => (/^(color|palette)[.-]/i.test(n.replace(/^--/, "")) ? 1 : 0);
       return prim(a.name) - prim(b.name) || a.name.localeCompare(b.name);
     });
     const token = matches[0];
-    if (token) return `${utility}-[var(${cssVar(token.name)})]`;
+    const name = token ? cssName(token) : null;
+    if (name) return build(name, false);
   }
-  const px = /^(-?\d*\.?\d+)px$/.exec(value.value.trim());
-  if (px && tokens.length > 0) {
-    const wanted = parseFloat(px[1]!);
-    const family = /^rounded/.test(utility) ? "radius" : utility === "text" ? "font" : "spacing";
-    const matches = tokens.filter((t) => {
-      const n = t.name.toLowerCase();
-      if (family === "radius" && !/radius|rounded/.test(n)) return false;
-      if (family === "font" && !/font-?size|fontsize/.test(n) && t.category !== "typography") return false;
-      if (family === "spacing" && (/radius|rounded|font/.test(n) || t.category === "typography" || t.category === "border")) return false;
-      if (t.value.type === "spacing" && typeof t.value.value === "number") {
-        const tokenPx = t.value.unit === "rem" || t.value.unit === "em" ? t.value.value * 16 : t.value.value;
-        return tokenPx === wanted;
-      }
-      if (t.value.type === "raw" && typeof t.value.value === "string") {
-        const m = /^(-?\d*\.?\d+)(px|rem)?$/.exec(t.value.value.trim());
-        if (!m) return false;
-        const tokenPx = m[2] === "rem" ? parseFloat(m[1]!) * 16 : parseFloat(m[1]!);
-        return tokenPx === wanted;
-      }
-      return false;
-    });
+  if (px !== null) {
+    const family = /^rounded/.test(parts.utility) ? "radius" : parts.utility === "text" ? "font" : "spacing";
+    const matches = tokens.filter((t) => tokenLengthPx(t, family) === px && cssName(t));
     matches.sort((a, b) => a.name.localeCompare(b.name));
     const token = matches[0];
-    if (token) return `${utility}-[var(${cssVar(token.name)})]`;
+    const name = token ? cssName(token) : null;
+    if (name) return build(name, family === "font");
   }
-  return exactTailwindClass(value.fullClass, { themeColors: options.themeColors, themeSizes: options.themeSizes, replaced: options.replaced });
+  return exactTailwindClass(value.fullClass, exactOptions);
+}
+
+function arbitraryParts(fullClass: string): { prefix: string; important: string; importantAfter: string; utility: string; value: string; modifier: string } | null {
+  const prefix = /^(?:(?:[^[\]:]|\[[^\]]*\])*:)*/.exec(fullClass)?.[0] ?? "";
+  let tail = fullClass.slice(prefix.length);
+  const important = tail.startsWith("!") ? "!" : "";
+  if (important) tail = tail.slice(1);
+  const importantAfter = !important && tail.endsWith("!") ? "!" : "";
+  if (importantAfter) tail = tail.slice(0, -1);
+  const modifier = /\](\/[\w.[\]]+)$/.exec(tail)?.[1] ?? "";
+  const body = modifier ? tail.slice(0, -modifier.length) : tail;
+  const parsed = /^(-?)([a-z][\w-]*)-\[(.+)\]$/.exec(body);
+  if (!parsed) return null;
+  return { prefix, important, importantAfter, utility: parsed[2]!, value: parsed[3]!.replace(/_/g, " "), modifier };
+}
+
+function lengthPx(value: string): number | null {
+  const m = /^(-?\d*\.?\d+)px$/.exec(value.trim());
+  return m ? parseFloat(m[1]!) : null;
+}
+
+function themeSizeHas(sizes: ThemeSizes | undefined, utility: string, px: number): boolean {
+  if (!sizes) return false;
+  if (utility === "text") return sizes.text.has(px);
+  if (/^rounded/.test(utility)) return sizes.radius.has(px);
+  return sizes.spacing.has(px);
+}
+
+function tokenLengthPx(
+  token: { name: string; category?: string; value: { type: string; value?: unknown; unit?: string } },
+  family: "radius" | "font" | "spacing",
+): number | null {
+  const n = token.name.toLowerCase();
+  if (family === "radius" && !/radius|rounded/.test(n)) return null;
+  if (family === "font" && !/font-?size|fontsize/.test(n) && token.category !== "typography") return null;
+  if (family === "spacing" && (/radius|rounded|font/.test(n) || token.category === "typography" || token.category === "border")) return null;
+  if (token.value.type === "spacing" && typeof token.value.value === "number") {
+    if (token.value.unit === "em") return null;
+    return token.value.unit === "rem" ? token.value.value * 16 : token.value.value;
+  }
+  if (token.value.type === "raw" && typeof token.value.value === "string") {
+    const m = /^(-?\d*\.?\d+)(px|rem)$/.exec(token.value.value.trim());
+    if (!m) return null;
+    return m[2] === "rem" ? parseFloat(m[1]!) * 16 : parseFloat(m[1]!);
+  }
+  return null;
 }

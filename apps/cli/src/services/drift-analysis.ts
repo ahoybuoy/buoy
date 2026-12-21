@@ -941,15 +941,25 @@ export class DriftAnalysisService {
 
     // Step 2.5: Run Tailwind arbitrary value detection. React files can
     // carry arbitrary classes even when Tailwind is not a declared dependency.
-    const arbitraryInclude = this.config.sources.tailwind?.files
-      ?? this.config.sources.react?.include
-      ?? this.config.sources.nextjs?.include;
-    if (this.config.sources.tailwind?.enabled || arbitraryInclude) {
+    // An explicit `tailwind.enabled: false` stays off.
+    const tailwind = this.config.sources.tailwind;
+    const tailwindOptOut = tailwind?.enabled === false;
+    const arbitrarySource = tailwindOptOut
+      ? undefined
+      : tailwind?.enabled
+        ? tailwind
+        : this.config.sources.react?.enabled
+          ? this.config.sources.react
+          : this.config.sources.nextjs?.enabled
+            ? this.config.sources.nextjs
+            : undefined;
+    if (arbitrarySource) {
       onProgress?.("Scanning for Tailwind arbitrary values...");
+      const include = "files" in arbitrarySource ? arbitrarySource.files : arbitrarySource.include;
       const tailwindScanner = new TailwindScanner({
         projectRoot: this.projectRoot,
-        include: arbitraryInclude,
-        exclude: this.config.sources.tailwind?.exclude ?? this.config.sources.react?.exclude,
+        include,
+        exclude: arbitrarySource.exclude,
         detectArbitraryValues: true,
         designTokens: scannedTokens,
         judge: (file, line, fullClass, lines) =>

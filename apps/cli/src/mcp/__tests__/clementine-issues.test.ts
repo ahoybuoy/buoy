@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import type { DesignToken } from "@buoy-design/core";
 import { resolveTokenAliases } from "@buoy-design/core";
-import { extractFileSignals, issuesFromSignals } from "../file-check.js";
+import { extractFileSignals, issuesFromSignals, lineEdit } from "../file-check.js";
 import { findTokensByValue } from "../project.js";
 
 function token(
@@ -111,15 +111,19 @@ describe("issue #21: previously missed literals", () => {
 });
 
 describe("issue #22: Tailwind suggestions are applyable", () => {
-  it("rewrites an arbitrary colour class to a CSS variable class, not a dotted token path", () => {
+  it("rewrites an arbitrary colour class through the discovered CSS variable", () => {
+    const css = token("--cds-action-primary", { type: "color", hex: "#2563eb" }, "color", { aliases: ["action.primary"] });
     const src = `export const A = () => <span className="bg-[#2563eb] text-[#1a1a18]" />;\n`;
-    const issues = issuesFromSignals(extractFileSignals(src, "src/ProbeTailwind.tsx"), tokens);
+    const issues = issuesFromSignals(extractFileSignals(src, "src/ProbeTailwind.tsx"), [...tokens, css]);
     const bg = issues.find((i) => i.current === "#2563eb")!;
-    expect(bg.suggested).not.toBe("bg-color.blue.6");
+    expect(bg.suggested).toBe("var(--cds-action-primary)");
     expect(bg.suggested).not.toMatch(/color\.blue\.6/);
-    // Replacing the hex with the token yields bg-[var(--action-primary)], a class Tailwind can apply.
-    expect(bg.suggested).toBe("action.primary");
-    const line = `export const A = () => <span className="bg-[#2563eb] text-[#1a1a18]" />;`;
-    expect(line.replace("#2563eb", `var(--action-primary)`)).toContain("bg-[var(--action-primary)]");
+    const line = src.trim();
+    expect(lineEdit(bg, line)?.after).toContain("bg-[var(--cds-action-primary)]");
+  });
+
+  it("does not treat an href fragment as a colour", () => {
+    const src = `export const A = () => <a href="#2563eb">link</a>;\n`;
+    expect(extractFileSignals(src, "src/A.tsx")).toEqual([]);
   });
 });

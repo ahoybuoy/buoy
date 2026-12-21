@@ -577,7 +577,10 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
       key: name,
     };
 
-    const category = this.refineCategoryFromName(name, this.normalizeCategory(type));
+    const normalized = this.normalizeCategory(type);
+    const category = String(type).toLowerCase() === "dimension"
+      ? this.refineCategoryFromName(name, normalized)
+      : normalized;
     const tokenValue = this.parseTokenValue(category === "typography" || category === "border" ? type : category, rawValue);
 
     return {

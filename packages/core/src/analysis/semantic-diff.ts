@@ -24,6 +24,7 @@ import {
   TokenSuggestionService,
   tokenSuggestionKey,
   sizeNeighbors,
+  propertySizeFamily,
   type TokenSuggestion,
 } from "./token-suggestions.js";
 import { stringSimilarity as calcStringSimilarity } from "./string-utils.js";
@@ -647,7 +648,7 @@ export class SemanticDiffEngine {
     const written = (h: (typeof hardcoded)[number]) => 1 + (h.alsoAt?.length ?? 0);
     const colorCount = hardcoded.filter((h) => h.type === "color").reduce((n, h) => n + written(h), 0);
     const isSize = (h: (typeof hardcoded)[number]) =>
-      h.type === "spacing" || h.type === "fontSize" || (h.type === "border" && /radius/i.test(h.property));
+      h.type === "spacing" || h.type === "fontSize" || (h.type === "border" && propertySizeFamily(h.property) === "radius");
     const spacingCount = hardcoded.filter(isSize).reduce((n, h) => n + written(h), 0);
 
     const tokenSuggestions = options.availableTokens
@@ -708,7 +709,7 @@ export class SemanticDiffEngine {
         const exact = best && best.confidence >= EXACT_MATCH ? best.suggestedToken : undefined;
         if (exact) tokenReplacements.push(`${sv.value} → ${exact}`);
         else {
-          const family = sv.type === "fontSize" ? "typography" : /radius/i.test(sv.property) ? "radius" : "spacing";
+          const family = sv.type === "fontSize" ? "typography" : propertySizeFamily(sv.property) === "radius" ? "radius" : "spacing";
           const neighbors = options.availableTokens ? sizeNeighbors(sv.value, options.availableTokens, family) : [];
           if (neighbors.length > 0) {
             nearMisses.push(

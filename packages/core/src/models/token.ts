@@ -136,6 +136,12 @@ export const TokenMetadataSchema = z.object({
    * (designValueTokens).
    */
   nameOnly: z.boolean().optional(),
+  /**
+   * A CSS custom-property twin generated from a token path
+   * (`withCssVariableAliases`). It is not a semantic alias: if the source
+   * value changes by theme, the twin stays withheld.
+   */
+  generatedCssVariable: z.boolean().optional(),
 });
 
 // Main Token schema
@@ -211,7 +217,10 @@ export function fixedValueTokens<T extends DesignToken>(tokens: T[]): T[] {
  */
 export function suggestableTokens<T extends DesignToken>(tokens: T[]): T[] {
   const fixed = new Set(fixedValueTokens(tokens).map((token) => token.id));
-  return tokens.filter((token) => fixed.has(token.id) || (token.aliases?.length ?? 0) > 0);
+  return tokens.filter((token) => {
+    if (token.metadata?.generatedCssVariable) return fixed.has(token.id);
+    return fixed.has(token.id) || (token.aliases?.length ?? 0) > 0;
+  });
 }
 
 // Units a design length, duration, angle or ratio is written in.

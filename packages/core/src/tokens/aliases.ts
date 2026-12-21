@@ -59,6 +59,11 @@ export function resolveTokenAliases<T extends DesignToken>(tokens: T[]): T[] {
     }
     const resolvedTarget = resolveOne(target);
     resolving.delete(token.name);
+    // A chain that never reaches a literal stays as written, including cycles.
+    if (aliasTarget(resolvedTarget)) {
+      resolved.set(token.id, token);
+      return token;
+    }
     const next = {
       ...token,
       value: resolvedTarget.value,

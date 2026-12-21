@@ -290,7 +290,9 @@ function extractJsxSignals(content: string, path: string, lines: readonly string
     const extractor = Object.hasOwn(table, found.property) ? table[found.property] : undefined;
     // A colour literal on any other key (a status map: `online: '#16a34a'`) is
     // still a hardcoded colour.
-    const colorLiteral = !extractor && /^(#[0-9a-f]{3,8}|rgba?\(|hsla?\()/i.test(found.value);
+    // Object keys only: a status map (`online: '#16a34a'`). JSX attributes
+    // such as `href="#abc"` are not colours.
+    const colorLiteral = !extractor && !found.attribute && /^(#[0-9a-f]{3,8}|rgba?\(|hsla?\()/i.test(found.value);
     if (!extractor && !colorLiteral) continue;
     if (isSvgPaintProperty(found.property)) continue;
     const value = extractor
@@ -348,8 +350,12 @@ export function lineEdit(issue: FileIssue, lineText: string | undefined): LineEd
   return { line: issue.line, before: lineText, after: lineText.replace(issue.current, token) };
 }
 
-function tokenRef(token: { name: string }): string {
-  return token.name.startsWith("--") ? `var(${token.name})` : token.name;
+function tokenRef(token: { name: string; aliases?: string[] }, all: DesignToken[] = []): string {
+  if (token.name.startsWith("--")) return `var(${token.name})`;
+  const css = all.find((t) => t.name.startsWith("--") && (t.aliases ?? []).includes(token.name));
+  if (css) return `var(${css.name})`;
+  const aliased = (token.aliases ?? []).find((name) => name.startsWith("--"));
+  return aliased ? `var(${aliased})` : token.name;
 }
 
 function neighborNote(signalType: string, value: string, tokens: DesignToken[]): string | undefined {
@@ -412,7 +418,7 @@ export function issuesFromSignals(signals: RawSignal[], allTokens: DesignToken[]
     // same value, so there is a fix to point to; otherwise stay quiet.
     if (!first && isUnitlessLineHeight(s)) continue;
     const label = s.type.replace(/-value$/, "").replace(/-/g, " ");
-    const suggested = first ? tokenRef(first) : undefined;
+    const suggested = first ? tokenRef(tokens.find((t) => t.name === first.name) ?? { name: first.name, aliases: [] }, tokens) : undefined;
     const neighbors = !first ? neighborNote(s.type, current, tokens) : undefined;
     issues.push({
       file: s.location.path,
@@ -425,7 +431,7 @@ export function issuesFromSignals(signals: RawSignal[], allTokens: DesignToken[]
           ? `Hardcoded ${label} ${current} (${neighbors})`
           : `Hardcoded ${label} ${current} (no matching token)`,
       current,
-      ...(first ? { suggested, tokenSuggestions: matches.map(tokenRef) } : {}),
+      ...(first ? { suggested, tokenSuggestions: matches.map((m) => tokenRef(tokens.find((t) => t.name === m.name) ?? { name: m.name, aliases: [] }, tokens)) } : {}),
     });
   }
   return issues;

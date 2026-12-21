@@ -17,6 +17,7 @@ import {
   parseTokenFile,
   detectFormat,
   compareTokens,
+  resolveTokenAliases,
   findCloseMatches,
   type DesignToken,
 } from '@buoy-design/core';
@@ -61,7 +62,7 @@ export function createCompareCommand(): Command {
             spin.start('Parsing tokens...');
           }
 
-          designTokens = parseTokenFile(content);
+          designTokens = resolveTokenAliases(parseTokenFile(content));
         } catch (parseErr) {
           spin.stop();
           error(`Failed to parse token file: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`);

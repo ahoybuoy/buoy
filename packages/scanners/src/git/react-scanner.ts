@@ -633,7 +633,7 @@ export class ReactComponentScanner extends SignalAwareScanner<
 
     // Status maps (`const DOT = { online: '#16a34a' }`) sit outside the
     // component body; attach their colours to the component that reads them.
-    this.attachModuleColorMaps(components, sourceFile);
+    this.attachModuleColorMaps(components, sourceFile, signalCollector);
 
     // Add this file's signals to the aggregator
     this.addSignals(relativePath, signalCollector.getEmitter());
@@ -641,15 +641,19 @@ export class ReactComponentScanner extends SignalAwareScanner<
     return components;
   }
 
-  private attachModuleColorMaps(components: Component[], sourceFile: ts.SourceFile): void {
+  private attachModuleColorMaps(
+    components: Component[],
+    sourceFile: ts.SourceFile,
+    signalCollector?: ScannerSignalCollector,
+  ): void {
     const maps = new Map<string, HardcodedValue[]>();
     for (const statement of sourceFile.statements) {
-      if (!ts.isVariableStatement(statement)) continue;
+      if (!ts.isVariableStatement(statement) || this.hasIgnoreComment(statement, sourceFile)) continue;
       for (const decl of statement.declarationList.declarations) {
         if (!ts.isIdentifier(decl.name) || !decl.initializer || !ts.isObjectLiteralExpression(decl.initializer)) continue;
         const values: HardcodedValue[] = [];
         for (const prop of decl.initializer.properties) {
-          if (!ts.isPropertyAssignment(prop)) continue;
+          if (!ts.isPropertyAssignment(prop) || this.hasIgnoreComment(prop, sourceFile)) continue;
           for (const lit of literalValues(prop.initializer, sourceFile)) {
             if (!this.isHardcodedColor(lit.value)) continue;
             values.push({
@@ -658,6 +662,7 @@ export class ReactComponentScanner extends SignalAwareScanner<
               property: prop.name.getText(sourceFile),
               location: `line ${lit.line}`,
             });
+            signalCollector?.collectFromValue(lit.value, "color", lit.line);
           }
         }
         if (values.length > 0) maps.set(decl.name.text, values);
@@ -665,10 +670,11 @@ export class ReactComponentScanner extends SignalAwareScanner<
     }
     if (maps.size === 0) return;
     for (const component of components) {
-      const text = sourceFile.text;
+      const node = componentNode(sourceFile, component.name);
+      if (!node || this.hasIgnoreComment(node, sourceFile)) continue;
       const extra: HardcodedValue[] = [];
       for (const [name, values] of maps) {
-        if (new RegExp(`\\b${name}\\b`).test(text.slice(text.indexOf(component.name)))) extra.push(...values);
+        if (referencesIdentifier(node, name)) extra.push(...values);
       }
       if (extra.length === 0) continue;
       component.metadata.hardcodedValues = groupRepeats([...(component.metadata.hardcodedValues ?? []), ...extra]);
@@ -1322,14 +1328,20 @@ export class ReactComponentScanner extends SignalAwareScanner<
           hardcoded.push(...styleValues);
         }
 
-        // Direct color/size props like color="#fff" or size={16}, including
-        // Mantine shorthands (c, bg, p, fz, radius).
-        const aliasType = STYLE_PROP_ALIASES[attrName];
+        // Direct color/size props like color="#fff" or size={16}. Short
+        // Mantine/Chakra aliases (c, p, fz, radius) apply only in files that
+        // import those libraries, so a custom `p` prop is left alone.
+        const styleSystem = /@mantine\/|@chakra-ui\//.test(sourceFile.text);
+        const shortAlias = STYLE_PROP_ALIASES[attrName];
+        const aliasType = shortAlias && (attrName === "bg" || styleSystem) ? shortAlias : undefined;
+        let handledAlias = false;
         if (
           aliasType ||
-          ["color", "bg", "backgroundColor", "fill", "stroke"].includes(attrName)
+          ["color", "backgroundColor", "fill", "stroke"].includes(attrName)
         ) {
+          handledAlias = true;
           const valueType = aliasType ?? "color";
+          const signalProperty = SIGNAL_PROPERTY[attrName] ?? attrName;
           for (const lit of this.getJsxAttributeValues(n, sourceFile)) {
             const value = lit.numeric && valueType !== "color" ? `${lit.value}px` : lit.value;
             if (valueType === "color") {
@@ -1346,12 +1358,13 @@ export class ReactComponentScanner extends SignalAwareScanner<
               location: `line ${lit.line}`,
               elements: [elementId],
             });
-            signalCollector?.collectFromValue(value, attrName, lit.line);
+            signalCollector?.collectFromValue(value, signalProperty, lit.line);
           }
         }
 
-        // Size props
+        // Size props. Skip names the alias branch already recorded.
         if (
+          !handledAlias &&
           ["size", "width", "height", "padding", "margin", "gap"].includes(
             attrName,
           )
@@ -1402,7 +1415,7 @@ export class ReactComponentScanner extends SignalAwareScanner<
                 : lit.value;
               // Shorthand values (`2px solid #fafaf8`) carry a colour the
               // whole-string check would miss.
-              if (valueType === "border" || valueType === "shadow" || valueType === "color") {
+              if ((valueType === "border" || valueType === "shadow") && !isWholeColor(value)) {
                 for (const color of colorsInValue(value)) {
                   values.push({
                     type: "color",
@@ -1538,8 +1551,50 @@ export class ReactComponentScanner extends SignalAwareScanner<
   }
 }
 
+const SIGNAL_PROPERTY: Record<string, string> = {
+  c: "color",
+  bg: "backgroundColor",
+  fz: "fontSize",
+  radius: "borderRadius",
+  rounded: "borderRadius",
+  p: "padding",
+  m: "margin",
+};
+
+function isWholeColor(value: string): boolean {
+  return /^(#[0-9a-fA-F]{3,8}|rgba?\([^)]*\)|hsla?\([^)]*\)|oklch\([^)]*\))$/i.test(value.trim());
+}
+
 /** Hex / functional colours written inside a shorthand (`2px solid #fff`). */
 function colorsInValue(value: string): string[] {
-  if (/^#[0-9a-fA-F]{3,8}$/.test(value.trim())) return [];
-  return [...value.matchAll(COLOR_IN_VALUE)].map((m) => m[0]!);
+  if (isWholeColor(value)) return [];
+  const withoutUrls = value.replace(/url\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)/gi, " ");
+  return [...withoutUrls.matchAll(COLOR_IN_VALUE)].map((m) => m[0]!);
+}
+
+function componentNode(sourceFile: ts.SourceFile, name: string): ts.Node | undefined {
+  for (const statement of sourceFile.statements) {
+    if (ts.isFunctionDeclaration(statement) && statement.name?.text === name) return statement;
+    if (ts.isVariableStatement(statement)) {
+      for (const decl of statement.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name) && decl.name.text === name) return statement;
+      }
+    }
+  }
+  return undefined;
+}
+
+function referencesIdentifier(node: ts.Node, name: string): boolean {
+  let found = false;
+  const visit = (n: ts.Node) => {
+    if (found) return;
+    if (ts.isIdentifier(n) && n.text === name) {
+      const parent = n.parent;
+      const isDeclaration = ts.isVariableDeclaration(parent) && parent.name === n;
+      if (!isDeclaration) found = true;
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(node);
+  return found;
 }
