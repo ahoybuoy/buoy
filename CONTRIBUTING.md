@@ -31,6 +31,7 @@ node apps/cli/dist/bin.js show all
 buoy/
 ├── apps/
 │   ├── cli/           # CLI application (@buoy-design/cli)
+│   ├── apify-actor/   # Apify Actor + Streamable HTTP MCP server
 │   └── ahoybuoy/      # Wrapper package for npx ahoybuoy
 ├── packages/
 │   ├── core/          # Domain models & analysis (@buoy-design/core)

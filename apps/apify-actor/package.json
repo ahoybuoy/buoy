@@ -1,0 +1,40 @@
+{
+  "name": "@buoy-design/apify-actor",
+  "version": "0.8.28",
+  "private": true,
+  "description": "Apify Actor and Streamable HTTP MCP server for Buoy design-system drift audits",
+  "type": "module",
+  "license": "MIT",
+  "author": "Buoy <hello@buoy.design>",
+  "homepage": "https://buoy.design",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ahoybuoy/buoy.git",
+    "directory": "apps/apify-actor"
+  },
+  "main": "./dist/main.js",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist",
+    "start": "node ./dist/main.js",
+    "start:prod": "node ./dist/main.js",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@buoy-design/cli": "workspace:*",
+    "@buoy-design/core": "workspace:*",
+    "@buoy-design/scanners": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "apify": "^3.4.2",
+    "glob": "^11.0.0",
+    "yaml": "^2.8.2",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}

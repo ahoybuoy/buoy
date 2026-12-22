@@ -4,4 +4,5 @@ export default defineWorkspace([
   'packages/core',
   'packages/scanners',
   'apps/cli',
+  'apps/apify-actor',
 ]);

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Property-based tests for token comparison, token parsing, color confidence scoring, and drift aggregation in `@buoy-design/core`
+- Apify Actor + Streamable HTTP MCP server (`apps/apify-actor`) that audits public GitHub repos with Buoy's drift engine
 
 ### Fixed
 - `compareTokens` now matches tokens by identity first so self-comparison stays reflexive when several tokens share a name
