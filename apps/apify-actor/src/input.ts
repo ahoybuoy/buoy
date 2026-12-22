@@ -1,8 +1,10 @@
 import { z } from "zod";
+import {
+  assertRealpathInsideSync,
+  PathEscapeError,
+} from "./containment.js";
+import { MAX_CONFIG_BYTES, MAX_TOKENS_BYTES } from "./limits.js";
 import type { ActorInput } from "./types.js";
-
-const MAX_CONFIG_BYTES = 64_000;
-const MAX_TOKENS_BYTES = 256_000;
 
 export const DEFAULT_MAX_FILES = 4_000;
 export const MAX_MAX_FILES = 20_000;
@@ -135,7 +137,19 @@ export function resolveSafeSubpath(
       "subpath must not contain '.' or '..' segments",
     );
   }
-  return parts.length === 0
-    ? root
-    : `${root.replace(/\/+$/, "")}/${parts.join("/")}`;
+  const resolved =
+    parts.length === 0
+      ? root
+      : `${root.replace(/\/+$/, "")}/${parts.join("/")}`;
+  try {
+    assertRealpathInsideSync(root, resolved, { allowMissing: true });
+  } catch (error) {
+    if (error instanceof PathEscapeError) {
+      throw new InputValidationError(
+        "subpath must stay inside the repository (symlinks cannot escape the clone root)",
+      );
+    }
+    throw error;
+  }
+  return resolved;
 }

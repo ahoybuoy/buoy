@@ -159,20 +159,31 @@ function tokensFromSpec(tokens: unknown): DesignToken[] {
   return [];
 }
 
+function isJsonTokenSpec(tokens: unknown): boolean {
+  if (typeof tokens !== "string") return typeof tokens === "object" && tokens !== null;
+  const trimmed = tokens.trim();
+  return trimmed.startsWith("{") || trimmed.startsWith("[");
+}
+
+export function assertSafeSnippetFilename(filename: string | undefined): string {
+  const resolved = filename?.trim() || "Snippet.tsx";
+  if (
+    resolved.includes("..") ||
+    resolved.startsWith("/") ||
+    resolved.includes("\\") ||
+    resolved.includes("\0")
+  ) {
+    throw new Error("filename must be a simple relative file name");
+  }
+  return resolved;
+}
+
 export async function auditSnippet(options: {
   code: string;
   filename?: string;
   tokens?: unknown;
 }): Promise<SnippetAuditResult> {
-  const filename = options.filename?.trim() || "Snippet.tsx";
-  if (
-    filename.includes("..") ||
-    filename.startsWith("/") ||
-    filename.includes("\\") ||
-    filename.includes("\0")
-  ) {
-    throw new Error("filename must be a simple relative file name");
-  }
+  const filename = assertSafeSnippetFilename(options.filename);
 
   const workDir = await mkdtemp(join(tmpdir(), "buoy-snippet-"));
   try {
@@ -188,21 +199,20 @@ export async function auditSnippet(options: {
     );
 
     const parsedTokens = tokensFromSpec(options.tokens);
-    if (
-      typeof options.tokens === "string" &&
-      !options.tokens.trim().startsWith("{")
-    ) {
-      await writeFile(
-        join(workDir, "src", "tokens.css"),
-        options.tokens,
-        "utf8",
-      );
-    } else if (options.tokens !== undefined) {
-      await writeFile(
-        join(workDir, "src", "tokens.json"),
-        JSON.stringify(options.tokens, null, 2),
-        "utf8",
-      );
+    if (options.tokens !== undefined && options.tokens !== null) {
+      if (typeof options.tokens === "string" && !isJsonTokenSpec(options.tokens)) {
+        await writeFile(
+          join(workDir, "src", "tokens.css"),
+          options.tokens,
+          "utf8",
+        );
+      } else {
+        const payload =
+          typeof options.tokens === "string"
+            ? options.tokens
+            : JSON.stringify(options.tokens, null, 2);
+        await writeFile(join(workDir, "src", "tokens.json"), payload, "utf8");
+      }
     }
 
     const relative = filename.includes("/") ? filename : `src/${filename}`;

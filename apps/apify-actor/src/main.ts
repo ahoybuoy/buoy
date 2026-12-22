@@ -16,12 +16,11 @@ async function runActorMode(): Promise<void> {
   const input = parseActorInput(raw);
   assertSafeMonitorKey(input.monitorKey);
 
-  await chargeOrThrow(CHARGE_EVENTS.driftAudit);
-
   let workDir: string | undefined;
   try {
     const cloned = await clonePublicGitHubRepo(input);
     workDir = cloned.workDir;
+    await chargeOrThrow(CHARGE_EVENTS.driftAudit);
     const result = await auditProjectDirectory(cloned.projectRoot, {
       ...input,
       ref: cloned.ref ?? input.ref,

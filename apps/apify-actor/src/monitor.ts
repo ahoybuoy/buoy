@@ -6,6 +6,9 @@ export interface MonitorStore {
   set(key: string, drifts: SerializedDrift[]): Promise<void>;
 }
 
+/** Named store so monitor diffs persist across Actor runs. */
+export const MONITOR_STORE_NAME = "buoy-design-drift-monitor";
+
 const memory = new Map<string, SerializedDrift[]>();
 
 export const memoryMonitorStore: MonitorStore = {
@@ -24,13 +27,14 @@ export function resetMemoryMonitorStore(): void {
 export async function apifyMonitorStore(): Promise<MonitorStore> {
   try {
     const { Actor } = await import("apify");
+    const store = await Actor.openKeyValueStore(MONITOR_STORE_NAME);
     return {
       async get(key) {
-        const value = await Actor.getValue<SerializedDrift[]>(`MONITOR_${key}`);
+        const value = await store.getValue<SerializedDrift[]>(key);
         return value ?? null;
       },
       async set(key, drifts) {
-        await Actor.setValue(`MONITOR_${key}`, drifts);
+        await store.setValue(key, drifts);
       },
     };
   } catch {

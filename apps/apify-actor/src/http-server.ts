@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import {
   createServer,
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { MAX_HTTP_BODY_BYTES } from "./limits.js";
 import { createBuoyActorMcpServer } from "./mcp-server.js";
 
 export const READINESS_HEADER = "x-apify-container-server-readiness-probe";
@@ -13,15 +15,86 @@ export interface StartedServer {
   close: () => Promise<void>;
 }
 
-function requestIdFrom(req: IncomingMessage): string | undefined {
-  const value = req.headers["x-actor-request-id"];
+export class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "HttpError";
+    this.status = status;
+  }
+}
+
+export class PayloadTooLargeError extends HttpError {
+  constructor(message = `Request body exceeds ${MAX_HTTP_BODY_BYTES} bytes`) {
+    super(413, message);
+    this.name = "PayloadTooLargeError";
+  }
+}
+
+/**
+ * Pay-Per-Event dedupe IDs are generated on the server. Client-supplied
+ * `x-actor-request-id` is ignored because it is not verified as Apify-injected.
+ * Apify Standby may forward tracing headers; billing uses this server ID.
+ */
+export function createServerRequestId(): string {
+  return randomUUID();
+}
+
+function headerValue(
+  value: string | string[] | undefined,
+): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
+export function validateHostHeader(hostHeader: string | undefined): string {
+  const host = hostHeader?.trim();
+  if (!host) return "localhost";
+  if (host.length > 253 || /[\s\/\\?#@]/.test(host) || host.includes("..")) {
+    throw new HttpError(400, "Malformed Host header");
+  }
+  try {
+    const parsed = new URL(`http://${host}`);
+    if (!parsed.hostname) throw new Error("missing hostname");
+    return host;
+  } catch {
+    throw new HttpError(400, "Malformed Host header");
+  }
+}
+
+export function validateOriginHeader(
+  originHeader: string | undefined,
+  host: string,
+): void {
+  if (!originHeader) return;
+  let origin: URL;
+  try {
+    origin = new URL(originHeader);
+  } catch {
+    throw new HttpError(400, "Malformed Origin header");
+  }
+  if (origin.protocol !== "http:" && origin.protocol !== "https:") {
+    throw new HttpError(400, "Malformed Origin header");
+  }
+  if (origin.host !== host) {
+    throw new HttpError(403, "Origin is not allowed");
+  }
+}
+
 async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  const declared = Number(headerValue(req.headers["content-length"]));
+  if (Number.isFinite(declared) && declared > MAX_HTTP_BODY_BYTES) {
+    throw new PayloadTooLargeError();
+  }
+
   const chunks: Buffer[] = [];
+  let total = 0;
   for await (const chunk of req) {
-    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+    const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    total += buf.length;
+    if (total > MAX_HTTP_BODY_BYTES) {
+      throw new PayloadTooLargeError();
+    }
+    chunks.push(buf);
   }
   if (chunks.length === 0) return undefined;
   const raw = Buffer.concat(chunks).toString("utf8");
@@ -47,7 +120,7 @@ async function handleMcp(
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<void> {
-  const server = createBuoyActorMcpServer({ requestId: requestIdFrom(req) });
+  const server = createBuoyActorMcpServer({ requestId: createServerRequestId() });
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -70,10 +143,9 @@ export async function startHttpServer(options: {
   const server = createServer((req, res) => {
     void (async () => {
       try {
-        const url = new URL(
-          req.url ?? "/",
-          `http://${req.headers.host ?? "localhost"}`,
-        );
+        const requestHost = validateHostHeader(headerValue(req.headers.host));
+        validateOriginHeader(headerValue(req.headers.origin), requestHost);
+        const url = new URL(req.url ?? "/", `http://${requestHost}`);
         if (req.headers[READINESS_HEADER]) {
           sendText(res, 200, "ready");
           return;
@@ -97,9 +169,13 @@ export async function startHttpServer(options: {
         sendJson(res, 404, { error: "Not found" });
       } catch (error) {
         if (!res.headersSent) {
-          sendJson(res, 500, {
+          const status = error instanceof HttpError ? error.status : 500;
+          sendJson(res, status, {
             error: error instanceof Error ? error.message : String(error),
           });
+        }
+        if (error instanceof PayloadTooLargeError) {
+          req.destroy();
         }
       }
     })();

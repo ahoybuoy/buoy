@@ -24,10 +24,12 @@ It does **not**:
 
 - accept HTTP, SSH, `file://`, localhost, or non-GitHub hosts
 - follow `subpath` values that contain `..` or absolute paths
+- follow symlinks or token-file globs that resolve outside the clone root (`realpath` containment)
 - run `npm install` / `pnpm install` on the target repository
 - import or execute `buoy.config.js` / `.mjs` / `.ts` from the target repository
+- pass Actor secrets such as `APIFY_TOKEN` into `git` child processes
 
-Only YAML/JSON Buoy config is read. Figma and Storybook remote sources stay off.
+Only YAML/JSON Buoy config is read, and config files larger than 64 KB are rejected. Figma and Storybook remote sources stay off. Standby HTTP bodies are capped at 1 MiB (`413` when exceeded). MCP `code` and `tokens` inputs are capped at 256 KB.
 
 ## Input
 
@@ -73,7 +75,7 @@ Only YAML/JSON Buoy config is read. Figma and Storybook remote sources stay off.
 }
 ```
 
-Each finding is a `type: "drift"` item; each suggestion is a `type: "fix"` item. The full payload is also stored as `OUTPUT` in the default key-value store.
+Each finding is a `type: "drift"` item; each suggestion is a `type: "fix"` item. The full payload is also stored as `OUTPUT` in the default key-value store. Monitor diffs use the named key-value store `buoy-design-drift-monitor` so scheduled comparisons persist across Actor runs.
 
 ## MCP (Standby / Server mode)
 
@@ -128,7 +130,9 @@ Use the MCP Client node with transport **HTTP Streamable**, URL `https://<your-a
 | `light-read`  | `list_drift_rules`, `suggest_token_for_value`              | $0.005          |
 | `drift-audit` | Actor repo scan, `audit_github_repo`, `audit_code_snippet` | $0.05           |
 
-The Actor calls `Actor.charge({ eventName, count })` and stops when `eventChargeLimitReached` is true. Local runs outside Apify skip charging so development does not error. Set the live prices in Apify Console when you publish; the values in `.actor/pay_per_event.json` are the defaults shipped with the Actor.
+The Actor calls `Actor.charge({ eventName, count })` and stops when `eventChargeLimitReached` is true. Input validation, token JSON parsing, filename checks, and the shallow clone all finish **before** a charge, so invalid or failed preflight runs are not billed. Local runs outside Apify skip charging so development does not error. Set the live prices in Apify Console when you publish; the values in `.actor/pay_per_event.json` are the defaults shipped with the Actor.
+
+Standby billing uses a server-generated request ID. Client-supplied `x-actor-request-id` is ignored because it is not verified as Apify-injected. Apify Standby may still forward tracing headers; they are not used as Pay-Per-Event dedupe keys.
 
 ## Local development
 

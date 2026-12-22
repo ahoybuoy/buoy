@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -7,6 +7,12 @@ import {
   BuoyConfigSchema,
   type BuoyConfig,
 } from "@buoy-design/cli";
+import {
+  assertRealpathInsideSync,
+  isUnsafeGlobPattern,
+  PathEscapeError,
+} from "./containment.js";
+import { MAX_CONFIG_FILE_BYTES } from "./limits.js";
 
 const SAFE_CONFIG_FILES = [
   ".buoy.yaml",
@@ -26,18 +32,56 @@ export interface LoadedActorConfig {
   warnings: string[];
 }
 
+export class UnsafeConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnsafeConfigError";
+  }
+}
+
+function fileExistsNoFollow(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function readSafeConfigFile(
   projectRoot: string,
 ): { raw: unknown; path: string } | null {
+  const rootReal = realpathSync(projectRoot);
   for (const name of SAFE_CONFIG_FILES) {
     const path = join(projectRoot, name);
-    if (!existsSync(path)) continue;
-    const content = readFileSync(path, "utf8");
+    if (!fileExistsNoFollow(path)) continue;
+
+    let realPath: string;
+    try {
+      realPath = assertRealpathInsideSync(rootReal, path);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new UnsafeConfigError(
+        `Refusing to read ${name}: ${message}`,
+      );
+    }
+
+    const info = statSync(realPath);
+    if (!info.isFile()) {
+      throw new UnsafeConfigError(`${name} is not a regular file`);
+    }
+    if (info.size > MAX_CONFIG_FILE_BYTES) {
+      throw new UnsafeConfigError(
+        `${name} exceeds ${MAX_CONFIG_FILE_BYTES} bytes`,
+      );
+    }
+
+    const content = readFileSync(realPath, "utf8");
     const raw =
       name.endsWith(".json") || name === ".buoyrc"
         ? JSON.parse(content)
         : parseYaml(content);
-    return { raw, path };
+    return { raw, path: realPath };
   }
   return null;
 }
@@ -83,6 +127,41 @@ function disableRemoteSources(config: BuoyConfig): BuoyConfig {
   };
 }
 
+function sanitizeTokenPatterns(
+  config: BuoyConfig,
+  projectRoot: string,
+  warnings: string[],
+): BuoyConfig {
+  const tokens = config.sources.tokens;
+  if (!tokens) return config;
+
+  const keep = (patterns: string[] | undefined, label: string): string[] => {
+    const kept: string[] = [];
+    for (const pattern of patterns ?? []) {
+      if (isUnsafeGlobPattern(pattern, projectRoot)) {
+        warnings.push(
+          `Ignored ${label} pattern '${pattern}' because it escapes the project root.`,
+        );
+        continue;
+      }
+      kept.push(pattern);
+    }
+    return kept;
+  };
+
+  return {
+    ...config,
+    sources: {
+      ...config.sources,
+      tokens: {
+        ...tokens,
+        files: keep(tokens.files, "token file"),
+        canonical: keep(tokens.canonical, "canonical token"),
+      },
+    },
+  };
+}
+
 function mergeOverride(
   base: BuoyConfig,
   override: Record<string, unknown> | undefined,
@@ -122,11 +201,22 @@ export async function loadSafeProjectConfig(
   override?: Record<string, unknown>,
 ): Promise<LoadedActorConfig> {
   const warnings: string[] = [];
+  const rootReal = realpathSync(projectRoot);
+
   for (const name of EXECUTABLE_CONFIG_FILES) {
-    if (existsSync(join(projectRoot, name))) {
+    const path = join(projectRoot, name);
+    if (!fileExistsNoFollow(path)) continue;
+    try {
+      assertRealpathInsideSync(rootReal, path);
       warnings.push(
         `Ignored executable config ${name}; the Actor only reads YAML/JSON Buoy config.`,
       );
+    } catch (error) {
+      if (error instanceof PathEscapeError) {
+        warnings.push(
+          `Ignored executable config ${name}; it resolves outside the project root.`,
+        );
+      }
     }
   }
 
@@ -153,6 +243,7 @@ export async function loadSafeProjectConfig(
   }
 
   config = mergeOverride(config, override, projectRoot);
+  config = sanitizeTokenPatterns(config, rootReal, warnings);
   return { config: disableRemoteSources(config), warnings };
 }
 

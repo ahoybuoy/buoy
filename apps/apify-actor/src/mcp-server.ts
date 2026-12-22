@@ -2,10 +2,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { parseTokenFile } from "@buoy-design/core";
 import { findTokensByValue, summarizeToken } from "@buoy-design/cli";
-import { auditSnippet } from "./audit.js";
+import { assertSafeSnippetFilename, auditSnippet } from "./audit.js";
 import { chargeOrThrow } from "./charge.js";
 import { clonePublicGitHubRepo, cleanupClone } from "./github.js";
 import { parseActorInput } from "./input.js";
+import { MAX_MCP_CODE_BYTES, MAX_TOKENS_BYTES } from "./limits.js";
 import { actorInfo, listDriftRules } from "./rules.js";
 import { CHARGE_EVENTS } from "./types.js";
 import { auditProjectDirectory } from "./audit.js";
@@ -30,6 +31,31 @@ function errorResult(error: unknown) {
   };
 }
 
+function byteLength(value: unknown): number {
+  return Buffer.byteLength(
+    typeof value === "string" ? value : JSON.stringify(value ?? null),
+    "utf8",
+  );
+}
+
+export function assertMcpInputSize(
+  value: unknown,
+  maxBytes: number,
+  label: string,
+): void {
+  if (value === undefined || value === null) return;
+  if (byteLength(value) > maxBytes) {
+    throw new Error(`${label} exceeds ${maxBytes} bytes`);
+  }
+}
+
+function parseTokensInput(tokens: unknown): ReturnType<typeof parseTokenFile> {
+  assertMcpInputSize(tokens, MAX_TOKENS_BYTES, "tokens");
+  return typeof tokens === "string"
+    ? parseTokenFile(tokens)
+    : parseTokenFile(JSON.stringify(tokens));
+}
+
 export function createBuoyActorMcpServer(
   chargeContext: McpChargeContext = {},
 ): McpServer {
@@ -48,10 +74,11 @@ export function createBuoyActorMcpServer(
     },
     async () => {
       try {
+        const payload = { rules: listDriftRules(), actor: actorInfo() };
         await chargeOrThrow(CHARGE_EVENTS.lightRead, {
           requestId: chargeContext.requestId,
         });
-        return jsonResult({ rules: listDriftRules(), actor: actorInfo() });
+        return jsonResult(payload);
       } catch (error) {
         return errorResult(error);
       }
@@ -79,13 +106,11 @@ export function createBuoyActorMcpServer(
     },
     async ({ value, tokens, category }) => {
       try {
+        if (!value.trim()) throw new Error("value is required");
+        const parsed = parseTokensInput(tokens);
         await chargeOrThrow(CHARGE_EVENTS.lightRead, {
           requestId: chargeContext.requestId,
         });
-        const parsed =
-          typeof tokens === "string"
-            ? parseTokenFile(tokens)
-            : parseTokenFile(JSON.stringify(tokens));
         const matches = findTokensByValue(parsed, value, category);
         return jsonResult({
           value,
@@ -131,9 +156,6 @@ export function createBuoyActorMcpServer(
     async (args) => {
       let workDir: string | undefined;
       try {
-        await chargeOrThrow(CHARGE_EVENTS.driftAudit, {
-          requestId: chargeContext.requestId,
-        });
         const input = parseActorInput({
           repositoryUrl: args.repositoryUrl,
           ref: args.ref,
@@ -145,6 +167,9 @@ export function createBuoyActorMcpServer(
         });
         const cloned = await clonePublicGitHubRepo(input);
         workDir = cloned.workDir;
+        await chargeOrThrow(CHARGE_EVENTS.driftAudit, {
+          requestId: chargeContext.requestId,
+        });
         const result = await auditProjectDirectory(cloned.projectRoot, input);
         return jsonResult(result);
       } catch (error) {
@@ -177,11 +202,24 @@ export function createBuoyActorMcpServer(
     },
     async ({ code, filename, tokens }) => {
       try {
+        assertMcpInputSize(code, MAX_MCP_CODE_BYTES, "code");
+        assertMcpInputSize(tokens, MAX_TOKENS_BYTES, "tokens");
+        assertSafeSnippetFilename(filename);
+        if (tokens !== undefined && tokens !== null) {
+          if (typeof tokens === "string") {
+            const trimmed = tokens.trim();
+            if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+              parseTokenFile(trimmed);
+            }
+          } else {
+            parseTokenFile(JSON.stringify(tokens));
+          }
+        }
         await chargeOrThrow(CHARGE_EVENTS.driftAudit, {
           requestId: chargeContext.requestId,
         });
-        const result = await auditSnippet({ code, filename, tokens });
-        return jsonResult(result);
+        const audited = await auditSnippet({ code, filename, tokens });
+        return jsonResult(audited);
       } catch (error) {
         return errorResult(error);
       }
