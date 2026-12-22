@@ -1613,20 +1613,25 @@ function colorsInValue(value: string): string[] {
   // A token reference, including its fallback (`var(--border, #fff)`), is not
   // a hardcoded colour. Nested functions such as `rgba(var(--rgb), 0.1)` are
   // not colours either.
-  const withoutTokens = stripCalls(value, /^(?:var|url)$/i);
   const colors: string[] = [];
-  const hex = /#[0-9a-fA-F]{3,8}\b/g;
-  for (const match of withoutTokens.matchAll(hex)) colors.push(match[0]!);
+  // Judge colour functions on the original text. Stripping `var(...)` first
+  // turns `rgba(var(--shadow-rgb), 0.1)` into `rgba( , 0.1)`.
   const fn = /\b(?:rgba?|hsla?|oklch)\(/gi;
   let found: RegExpExecArray | null;
-  while ((found = fn.exec(withoutTokens)) !== null) {
-    const end = closingParen(withoutTokens, found.index + found[0].length - 1);
+  while ((found = fn.exec(value)) !== null) {
+    const end = closingParen(value, found.index + found[0].length - 1);
     if (end < 0) continue;
-    const call = withoutTokens.slice(found.index, end + 1);
-    if (/\bvar\s*\(/i.test(call)) continue;
+    const call = value.slice(found.index, end + 1);
+    if (/\bvar\s*\(/i.test(call)) {
+      fn.lastIndex = end + 1;
+      continue;
+    }
     colors.push(call);
     fn.lastIndex = end + 1;
   }
+  const withoutTokens = stripCalls(value, /^(?:var|url)$/i);
+  const hex = /#[0-9a-fA-F]{3,8}\b/g;
+  for (const match of withoutTokens.matchAll(hex)) colors.push(match[0]!);
   return colors;
 }
 

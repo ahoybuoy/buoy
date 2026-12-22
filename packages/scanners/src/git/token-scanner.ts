@@ -1052,6 +1052,12 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
   ): TokenValue {
     const valueStr = String(rawValue).trim();
 
+    // Same representation as parseTokenFile: an unresolved `{alias}` stays raw
+    // so compare does not see a colour on one side and a raw value on the other.
+    if (/^\{[^}]+\}$/.test(valueStr)) {
+      return { type: "raw", value: valueStr };
+    }
+
     if (category === "color") {
       return {
         type: "color",

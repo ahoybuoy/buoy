@@ -167,6 +167,11 @@ export function jsxNumberValue(
 
 const COLOR_VALUE = /^(#[0-9a-f]{3,8}|(rgba?|hsla?|oklch|oklab|lab|lch|hwb)\([^)]*\))$/i;
 
+/** Object keys that hold navigation or identity, not a colour. Spread props (`{ href: '#…' }`) land here too. */
+const NON_COLOR_KEYS = new Set([
+  "href", "to", "src", "srcSet", "srcset", "action", "cite", "poster", "formAction", "ping", "id", "key", "htmlFor", "name", "type", "rel", "target",
+]);
+
 /** Which extractor and CSS property a Tailwind arbitrary class stands for. Null when it is not a design value. */
 export function arbitraryClassRoute(fullClass: string): { extractor: Extractor; property: string; value: string } | null {
   if (!isTailwindDesignValue(fullClass)) return null;
@@ -293,7 +298,7 @@ function extractJsxSignals(content: string, path: string, lines: readonly string
     // still a hardcoded colour.
     // Object keys only: a status map (`online: '#16a34a'`). JSX attributes
     // such as `href="#abc"` are not colours.
-    const colorLiteral = !extractor && !found.attribute && /^(#[0-9a-f]{3,8}|rgba?\(|hsla?\()/i.test(found.value);
+    const colorLiteral = !extractor && !found.attribute && !NON_COLOR_KEYS.has(found.property) && /^(#[0-9a-f]{3,8}|rgba?\(|hsla?\()/i.test(found.value);
     if (!extractor && !colorLiteral) continue;
     if (isSvgPaintProperty(found.property)) continue;
     const value = extractor

@@ -36,6 +36,17 @@ describe("H2: MCP font-size edits keep the length hint", () => {
   });
 });
 
+describe("spread navigation props are not colours", () => {
+  it("does not rewrite href in a spread props object", () => {
+    const src = `const props = { href: "#2563eb" };\nexport const A = () => <a {...props}>x</a>;\n`;
+    const issues = issuesFromSignals(
+      extractFileSignals(src, "src/A.tsx"),
+      [token("--brand", { type: "color", hex: "#2563eb" }, "color")],
+    );
+    expect(issues).toEqual([]);
+  });
+});
+
 describe("M7: zero-config discovery skips manifests", () => {
   it("does not return package.json or tsconfig.json from a tokens folder", async () => {
     const root = mkdtempSync(join(tmpdir(), "buoy-m7-"));

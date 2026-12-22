@@ -53,6 +53,8 @@ describe("issue #22: Tailwind fix suggestions are valid classes", () => {
         designTokens: [
           { name: "color.blue.6", category: "color", value: { type: "color", hex: "#2563eb" } },
           { name: "color.gray.9", category: "color", value: { type: "color", hex: "#1a1a18" } },
+          { name: "--color-blue-6", category: "color", aliases: ["color.blue.6"], value: { type: "color", hex: "#2563eb" } },
+          { name: "--color-gray-9", category: "color", aliases: ["color.gray.9"], value: { type: "color", hex: "#1a1a18" } },
         ],
       },
     );
@@ -68,7 +70,10 @@ describe("issue #22: Tailwind fix suggestions are valid classes", () => {
     const { describeArbitraryValues } = await import("./arbitrary-detector.js");
     const described = describeArbitraryValues(
       [{ type: "spacing", value: "16px", fullClass: "p-[16px]", file: "ProbeTailwind.tsx", line: 8, column: 1 }],
-      { designTokens: [{ name: "spacing.md", category: "spacing", value: { type: "spacing", value: 16, unit: "px" } }] },
+      { designTokens: [
+        { name: "spacing.md", category: "spacing", value: { type: "spacing", value: 16, unit: "px" } },
+        { name: "--spacing-md", category: "spacing", aliases: ["spacing.md"], value: { type: "spacing", value: 16, unit: "px" } },
+      ] },
     );
     expect(described.tokenSuggestions.join("\n")).toMatch(/p-\[var\(--spacing-md\)\]/);
   });
@@ -77,7 +82,10 @@ describe("issue #22: Tailwind fix suggestions are valid classes", () => {
     const { describeArbitraryValues } = await import("./arbitrary-detector.js");
     const described = describeArbitraryValues(
       [{ type: "color", value: "#2563eb", fullClass: "hover:bg-[#2563eb]/50", file: "a.tsx", line: 1, column: 1 }],
-      { replaced: new Set(["colors"]), designTokens: [{ name: "color.blue.6", category: "color", value: { type: "color", hex: "#2563eb" } }] },
+      { replaced: new Set(["colors"]), designTokens: [
+        { name: "color.blue.6", category: "color", value: { type: "color", hex: "#2563eb" } },
+        { name: "--color-blue-6", category: "color", aliases: ["color.blue.6"], value: { type: "color", hex: "#2563eb" } },
+      ] },
     );
     expect(described.tokenSuggestions[0]).toBe("hover:bg-[#2563eb]/50 → hover:bg-[var(--color-blue-6)]/50");
   });

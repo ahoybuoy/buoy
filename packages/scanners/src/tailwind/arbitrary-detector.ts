@@ -1214,11 +1214,19 @@ function tailwindFixClass(
   if (!parts) return null;
   const exactOptions = { themeColors: options.themeColors, themeSizes: options.themeSizes, replaced: options.replaced };
   const hex = normalizeHexColor(parts.value);
-  if (hex && options.themeColors?.has(hex)) return exactTailwindClass(value.fullClass, exactOptions);
+  if (hex && options.themeColors?.has(hex)) {
+    const themed = exactTailwindClass(value.fullClass, exactOptions);
+    if (themed) return themed;
+  }
   const px = lengthPx(parts.value);
-  if (px !== null && themeSizeHas(options.themeSizes, parts.utility, px)) return exactTailwindClass(value.fullClass, exactOptions);
+  if (px !== null && themeSizeHas(options.themeSizes, parts.utility, px)) {
+    const themed = exactTailwindClass(value.fullClass, exactOptions);
+    if (themed) return themed;
+  }
 
-  const tokens = (options.designTokens ?? []).filter((token) => tokenIsFixed(token));
+  const available = options.designTokens ?? [];
+  const varying = varyingTokenNames(available);
+  const tokens = available.filter((token) => tokenIsFixed(token, varying));
   const build = (name: string) =>
     `${parts.prefix}${parts.important}${parts.negative}${parts.utility}-[${lengthHint(parts.utility, parts.value) ? "length:" : ""}var(${name})]${parts.modifier}${parts.importantAfter}`;
 
@@ -1269,12 +1277,26 @@ function cssName(token: TailwindDesignToken, all: TailwindDesignToken[]): string
   if (token.name.startsWith("$")) return null;
   const twin = all.find((candidate) => candidate.name.startsWith("--") && (candidate.aliases ?? []).includes(token.name));
   if (twin) return twin.name;
-  const aliased = token.aliases?.find((name) => name.startsWith("--"));
+  const aliased = token.aliases?.find((name) => name.startsWith("--") && all.some((candidate) => candidate.name === name));
   if (aliased) return aliased;
-  return `--${token.name.replace(/\./g, "-")}`;
+  // Do not invent `--spacing-md` from a JSON path. An undeclared variable
+  // replaces a working utility with a value the stylesheet never defines.
+  return null;
 }
 
-function tokenIsFixed(token: TailwindDesignToken): boolean {
+function varyingTokenNames(tokens: TailwindDesignToken[]): Set<string> {
+  const values = new Map<string, Set<string>>();
+  for (const token of tokens) {
+    const set = values.get(token.name) ?? new Set<string>();
+    set.add(JSON.stringify(token.value));
+    for (const alt of token.metadata?.alternateValues ?? []) set.add(JSON.stringify(alt));
+    values.set(token.name, set);
+  }
+  return new Set([...values].filter(([, set]) => set.size > 1).map(([name]) => name));
+}
+
+function tokenIsFixed(token: TailwindDesignToken, varying: Set<string>): boolean {
+  if (token.name.startsWith("--") && varying.has(token.name)) return false;
   const alternates = token.metadata?.alternateValues ?? [];
   if (alternates.length === 0) return true;
   // A semantic alias may follow the theme. A generated twin or a bare CSS

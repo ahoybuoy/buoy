@@ -80,8 +80,9 @@ export function resolveTokenAliases<T extends DesignToken>(tokens: T[]): T[] {
 export function isPrimitiveTokenName(name: string): boolean {
   const n = name.replace(/^--/, "").toLowerCase();
   if (/^(color|palette)([.-]|$)/.test(n)) return true;
-  // A CSS-variable prefix (`cds-`, `acme-`) sits in front of the palette path.
-  return /(?:^|[.-])(color|palette)[.-]/.test(n);
+  // Only CSS variables carry an arbitrary prefix (`--acme-color-green-6`).
+  // A semantic path may contain a `color` segment: `feedback.color.success`.
+  return name.startsWith("--") && /(?:^|[.-])(color|palette)[.-]/.test(n);
 }
 
 /**

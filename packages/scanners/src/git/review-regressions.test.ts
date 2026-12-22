@@ -88,6 +88,17 @@ export const Probe = () => (
 `);
     expect(values.map((v) => v.value)).not.toContain("#e5e7eb");
     expect(values.map((v) => v.value).join(" ")).not.toMatch(/rgba\(var/);
+    expect(values.map((v) => v.value)).not.toContain("rgba( , 0.1)");
+  });
+});
+
+describe("unresolved aliases stay raw", () => {
+  it("stores a missing colour alias as raw, matching parseTokenFile", async () => {
+    vol.fromJSON({
+      "/project/tokens/semantic.json": JSON.stringify({ action: { primary: { $value: "{missing}", $type: "color" } } }),
+    });
+    const result = await new TokenScanner({ projectRoot: "/project", files: ["tokens/semantic.json"] }).scan();
+    expect(result.items.find((t) => t.name === "action.primary")?.value).toEqual({ type: "raw", value: "{missing}" });
   });
 });
 

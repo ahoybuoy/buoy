@@ -3,6 +3,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { parseTokenFile } from "../tokens/parser.js";
+import { isDesignDeclaration } from "./design-value-rules.js";
 import { resolveTokenAliases, compareTokenPreference, isPrimitiveTokenName } from "../tokens/aliases.js";
 import { sizeNeighbors, TokenSuggestionService, tokenSuggestionKey } from "./token-suggestions.js";
 import { SemanticDiffEngine } from "./semantic-diff.js";
@@ -67,7 +68,11 @@ describe("M1 and L2: generated CSS twins and prefixed primitives", () => {
     });
     expect(isPrimitiveTokenName("--acme-color-green-6")).toBe(true);
     expect(isPrimitiveTokenName("--cds-color-green-6")).toBe(true);
+    expect(isPrimitiveTokenName("feedback.color.success")).toBe(false);
     expect(compareTokenPreference(semantic, twin)).toBeLessThan(0);
+    const nested = token("feedback.color.success", { type: "color", hex: "#16a34a" }, "color", { aliases: ["color.green"] });
+    const palette = token("color.green", { type: "color", hex: "#16a34a" }, "color");
+    expect(compareTokenPreference(nested, palette)).toBeLessThan(0);
   });
 });
 
@@ -104,6 +109,13 @@ describe("M2: size neighbours stay near the value", () => {
       }),
     ], "spacing");
     expect(neighbors.map((n) => n.suggestedToken)).not.toContain("--gap");
+  });
+});
+
+describe("pill radius exemption includes rounded", () => {
+  it("drops rounded={9999} and keeps rounded={5}", () => {
+    expect(isDesignDeclaration("rounded", "9999px")).toBe(false);
+    expect(isDesignDeclaration("rounded", "5px")).toBe(true);
   });
 });
 
