@@ -29,6 +29,12 @@ import { relative, extname } from "path";
  * alternates included: a file whose --surface turns black in dark mode is
  * not the plain white one, and neither takes the other's values.
  */
+/** Manifest and compiler JSON that a `tokens/**` glob can pick up by accident. */
+function isNonTokenJson(file: string): boolean {
+  const base = file.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+  return base === "package.json" || base === "package-lock.json" || base === "tsconfig.json" || /^tsconfig\..+\.json$/.test(base);
+}
+
 function foldStylesheetTwins(tokens: DesignToken[]): DesignToken[] {
   const kept: DesignToken[] = [];
   const byValues = new Map<string, DesignToken>();
@@ -135,8 +141,9 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
       filesToScan = [...new Set([...filesToScan, ...defaultFiles])];
     }
 
-    // Deduplicate files
-    filesToScan = [...new Set(filesToScan)];
+    // Deduplicate files. Folder globs such as `**/tokens/**/*.json` also
+    // match package.json and tsconfig.json, which are not token files.
+    filesToScan = [...new Set(filesToScan)].filter((file) => !isNonTokenJson(file));
 
     // Check cache for all files if caching is enabled
     let filesToProcess = filesToScan;

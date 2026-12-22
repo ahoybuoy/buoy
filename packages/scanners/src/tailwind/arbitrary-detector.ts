@@ -3,7 +3,7 @@ import { readFileSync } from 'fs';
 import { glob } from 'glob';
 import { relative } from 'path';
 import type { DriftSignal, DriftSource } from '@buoy-design/core';
-import { classifyFileContext, isTailwindDesignValue, lineIntent, parseArbitraryClass, type IntentEvidence } from '@buoy-design/core';
+import { classifyFileContext, compareTokenPreference, isTailwindDesignValue, lineIntent, parseArbitraryClass, type DesignToken, type IntentEvidence } from '@buoy-design/core';
 
 export interface ArbitraryValue {
   type: 'color' | 'spacing' | 'size' | 'timing' | 'grid' | 'css-property' | 'border' | 'layout' | 'transform' | 'filter' | 'typography' | 'visual' | 'other';
@@ -34,8 +34,17 @@ export interface ArbitraryDetectorConfig {
   /** Default scales the project replaced, whose classes don't exist there. */
   replacedScales?: ReadonlySet<string>;
   /** Design-system tokens, used when no Tailwind theme key maps the value. */
-  designTokens?: Array<{ name: string; category?: string; value: { type: string; hex?: string; value?: unknown; unit?: string } }>;
+  designTokens?: TailwindDesignToken[];
 }
+
+/** Token fields the arbitrary-value fixer reads. */
+export type TailwindDesignToken = {
+  name: string;
+  category?: string;
+  aliases?: string[];
+  metadata?: { deprecated?: boolean; generatedCssVariable?: boolean; alternateValues?: unknown[] };
+  value: { type: string; hex?: string; value?: unknown; unit?: string };
+};
 
 /** A value used in this many files is a de facto step: propose it, don't snap it. */
 export const REPEATED_VALUE_FILES = 3;
@@ -1143,7 +1152,7 @@ export function arbitraryValueKind(fullClass: string): { kind: string; fix: stri
  */
 export function describeArbitraryValues(
   values: ArbitraryValue[],
-  options: { themeColors?: Map<string, string>; themeSizes?: ThemeSizes; replaced?: ReadonlySet<string>; filesUsing?: (v: ArbitraryValue) => number; designTokens?: Array<{ name: string; category?: string; value: { type: string; hex?: string; value?: unknown; unit?: string } }> } = {},
+  options: { themeColors?: Map<string, string>; themeSizes?: ThemeSizes; replaced?: ReadonlySet<string>; filesUsing?: (v: ArbitraryValue) => number; designTokens?: TailwindDesignToken[] } = {},
 ): { message: string; fix: string; tokenSuggestions: string[]; proposals: string[] } {
   const classes = [...new Set(values.map((v) => baseClass(v.fullClass)))];
   const kinds = [...new Set(values.map((v) => arbitraryValueKind(v.fullClass).kind))];
@@ -1199,7 +1208,7 @@ function baseClass(fullClass: string): string {
  */
 function tailwindFixClass(
   value: ArbitraryValue,
-  options: { themeColors?: Map<string, string>; themeSizes?: ThemeSizes; replaced?: ReadonlySet<string>; designTokens?: Array<{ name: string; category?: string; aliases?: string[]; value: { type: string; hex?: string; value?: unknown; unit?: string } }> },
+  options: { themeColors?: Map<string, string>; themeSizes?: ThemeSizes; replaced?: ReadonlySet<string>; designTokens?: TailwindDesignToken[] },
 ): string | null {
   const parts = arbitraryParts(value.fullClass);
   if (!parts) return null;
@@ -1209,39 +1218,39 @@ function tailwindFixClass(
   const px = lengthPx(parts.value);
   if (px !== null && themeSizeHas(options.themeSizes, parts.utility, px)) return exactTailwindClass(value.fullClass, exactOptions);
 
-  const tokens = options.designTokens ?? [];
-  const cssName = (token: { name: string; aliases?: string[] }): string | null => {
-    if (token.name.startsWith("--")) return token.name;
-    if (token.name.startsWith("$")) return null;
-    const aliased = token.aliases?.find((name) => name.startsWith("--"));
-    if (aliased) return aliased;
-    return `--${token.name.replace(/\./g, "-")}`;
-  };
-  const build = (name: string, lengthHint: boolean) =>
-    `${parts.prefix}${parts.important}${parts.utility}-[${lengthHint ? "length:" : ""}var(${name})]${parts.modifier}${parts.importantAfter}`;
+  const tokens = (options.designTokens ?? []).filter((token) => tokenIsFixed(token));
+  const build = (name: string) =>
+    `${parts.prefix}${parts.important}${parts.negative}${parts.utility}-[${lengthHint(parts.utility, parts.value) ? "length:" : ""}var(${name})]${parts.modifier}${parts.importantAfter}`;
 
   if (hex) {
-    const matches = tokens.filter((t) => t.value.type === "color" && t.value.hex && normalizeHexColor(t.value.hex) === hex && cssName(t));
-    matches.sort((a, b) => {
-      const prim = (n: string) => (/^(color|palette)[.-]/i.test(n.replace(/^--/, "")) ? 1 : 0);
-      return prim(a.name) - prim(b.name) || a.name.localeCompare(b.name);
-    });
+    const matches = tokens.filter((t) => t.value.type === "color" && t.value.hex && normalizeHexColor(t.value.hex) === hex && cssName(t, tokens));
+    matches.sort((a, b) => compareTokenPreference(asDesignToken(a), asDesignToken(b)));
     const token = matches[0];
-    const name = token ? cssName(token) : null;
-    if (name) return build(name, false);
+    const name = token ? cssName(token, tokens) : null;
+    if (name) return build(name);
   }
   if (px !== null) {
-    const family = /^rounded/.test(parts.utility) ? "radius" : parts.utility === "text" ? "font" : "spacing";
-    const matches = tokens.filter((t) => tokenLengthPx(t, family) === px && cssName(t));
-    matches.sort((a, b) => a.name.localeCompare(b.name));
+    const family = lengthFamily(parts.utility);
+    if (!family) return exactTailwindClass(value.fullClass, exactOptions);
+    const matches = tokens.filter((t) => tokenLengthPx(t, family) === px && cssName(t, tokens));
+    matches.sort((a, b) => compareTokenPreference(asDesignToken(a), asDesignToken(b)));
     const token = matches[0];
-    const name = token ? cssName(token) : null;
-    if (name) return build(name, family === "font");
+    const name = token ? cssName(token, tokens) : null;
+    if (name) return build(name);
   }
   return exactTailwindClass(value.fullClass, exactOptions);
 }
 
-function arbitraryParts(fullClass: string): { prefix: string; important: string; importantAfter: string; utility: string; value: string; modifier: string } | null {
+/** Rewrite an arbitrary class to a CSS variable, keeping the sign, variants, and type hint. */
+export function rewriteArbitraryClassWithVar(fullClass: string, cssVar: string): string | null {
+  const parts = arbitraryParts(fullClass);
+  if (!parts) return null;
+  const variable = cssVar.startsWith("var(") ? cssVar.slice(4, -1) : cssVar;
+  if (!variable.startsWith("--")) return null;
+  return `${parts.prefix}${parts.important}${parts.negative}${parts.utility}-[${lengthHint(parts.utility, parts.value) ? "length:" : ""}var(${variable})]${parts.modifier}${parts.importantAfter}`;
+}
+
+function arbitraryParts(fullClass: string): { prefix: string; important: string; importantAfter: string; negative: string; utility: string; value: string; modifier: string } | null {
   const prefix = /^(?:(?:[^[\]:]|\[[^\]]*\])*:)*/.exec(fullClass)?.[0] ?? "";
   let tail = fullClass.slice(prefix.length);
   const important = tail.startsWith("!") ? "!" : "";
@@ -1252,7 +1261,58 @@ function arbitraryParts(fullClass: string): { prefix: string; important: string;
   const body = modifier ? tail.slice(0, -modifier.length) : tail;
   const parsed = /^(-?)([a-z][\w-]*)-\[(.+)\]$/.exec(body);
   if (!parsed) return null;
-  return { prefix, important, importantAfter, utility: parsed[2]!, value: parsed[3]!.replace(/_/g, " "), modifier };
+  return { prefix, important, importantAfter, negative: parsed[1]!, utility: parsed[2]!, value: parsed[3]!.replace(/_/g, " "), modifier };
+}
+
+function cssName(token: TailwindDesignToken, all: TailwindDesignToken[]): string | null {
+  if (token.name.startsWith("--")) return token.name;
+  if (token.name.startsWith("$")) return null;
+  const twin = all.find((candidate) => candidate.name.startsWith("--") && (candidate.aliases ?? []).includes(token.name));
+  if (twin) return twin.name;
+  const aliased = token.aliases?.find((name) => name.startsWith("--"));
+  if (aliased) return aliased;
+  return `--${token.name.replace(/\./g, "-")}`;
+}
+
+function tokenIsFixed(token: TailwindDesignToken): boolean {
+  const alternates = token.metadata?.alternateValues ?? [];
+  if (alternates.length === 0) return true;
+  // A semantic alias may follow the theme. A generated twin or a bare CSS
+  // variable that changes value is not a replacement for a fixed literal.
+  if (token.metadata?.generatedCssVariable || token.name.startsWith("--")) return false;
+  return (token.aliases?.length ?? 0) > 0;
+}
+
+function asDesignToken(token: TailwindDesignToken): DesignToken {
+  return {
+    id: token.name,
+    name: token.name,
+    category: (token.category as DesignToken["category"]) ?? "other",
+    value: token.value as DesignToken["value"],
+    source: { type: "json", path: "tokens.json" },
+    aliases: token.aliases ?? [],
+    usedBy: [],
+    metadata: token.metadata ?? {},
+    scannedAt: new Date(0),
+  };
+}
+
+function lengthHint(utility: string, value: string): boolean {
+  const bare = value.replace(/^(color|length|size|number|percentage):/, "");
+  if (!/^-?(?:\d|\.\d)/.test(bare)) return false;
+  return utility === "text" || utility === "leading" || utility === "tracking"
+    || /^(border|outline|ring|divide)(-|$)/.test(utility);
+}
+
+function lengthFamily(utility: string): "radius" | "font" | "leading" | "border" | "spacing" | null {
+  if (/^rounded/.test(utility)) return "radius";
+  if (utility === "text") return "font";
+  if (utility === "leading" || utility === "tracking") return "leading";
+  if (/^(border|outline|ring|divide)(-|$)/.test(utility)) return "border";
+  if (/^(p|px|py|pt|pr|pb|pl|ps|pe|m|mx|my|mt|mr|mb|ml|ms|me|gap|gap-x|gap-y|space-x|space-y|inset|inset-x|inset-y|top|right|bottom|left|start|end|scroll-)/.test(utility)) {
+    return "spacing";
+  }
+  return null;
 }
 
 function lengthPx(value: string): number | null {
@@ -1269,12 +1329,15 @@ function themeSizeHas(sizes: ThemeSizes | undefined, utility: string, px: number
 
 function tokenLengthPx(
   token: { name: string; category?: string; value: { type: string; value?: unknown; unit?: string } },
-  family: "radius" | "font" | "spacing",
+  family: "radius" | "font" | "leading" | "border" | "spacing",
 ): number | null {
   const n = token.name.toLowerCase();
   if (family === "radius" && !/radius|rounded/.test(n)) return null;
   if (family === "font" && !/font-?size|fontsize/.test(n) && token.category !== "typography") return null;
-  if (family === "spacing" && (/radius|rounded|font/.test(n) || token.category === "typography" || token.category === "border")) return null;
+  if (family === "leading" && !/line-?height|leading/.test(n) && token.category !== "typography") return null;
+  if (family === "leading" && /font-?size|fontsize/.test(n)) return null;
+  if (family === "border" && (/radius|rounded/.test(n) || !(/border|outline|ring|stroke/.test(n) || token.category === "border"))) return null;
+  if (family === "spacing" && (/radius|rounded|font|border|outline|ring/.test(n) || token.category === "typography" || token.category === "border")) return null;
   if (token.value.type === "spacing" && typeof token.value.value === "number") {
     if (token.value.unit === "em") return null;
     return token.value.unit === "rem" ? token.value.value * 16 : token.value.value;

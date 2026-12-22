@@ -33,7 +33,7 @@ export interface TailwindScannerConfig {
   /** Whether to scan for @apply directives in CSS files (default: true) */
   scanApplyDirectives?: boolean;
   /** Design-system tokens for arbitrary-value fix suggestions. */
-  designTokens?: Array<{ name: string; category?: string; value: { type: string; hex?: string } }>;
+  designTokens?: import("./arbitrary-detector.js").TailwindDesignToken[];
 }
 
 /**

@@ -200,8 +200,12 @@ export class TokenSuggestionService {
           // No typography tokens match — don't fall back to spacing tokens
           // since suggesting --spacing-3-5 for a 14px font-size is misleading
         }
-      } else if (hv.type === "border" || /radius/i.test(hv.property)) {
+      } else if (/radius|rounded/i.test(hv.property)) {
         tokenSuggestions = this.findSpacingTokenSuggestions(hv.value, tokens, undefined, { families: ["radius"] });
+      } else if (hv.type === "border") {
+        // Border width (`bd={2}`, `borderWidth`) is not a radius. A radius
+        // token with the same pixel value is the wrong replacement.
+        tokenSuggestions = [];
       } else if (hv.type === "spacing") {
         // Only offer a token that encodes the same kind of decision as the
         // property: padding/margin/gap take spacing steps, border-radius takes
@@ -446,7 +450,7 @@ export function sizeNeighbors(
   const service = new TokenSuggestionService();
   const px = service.normalizeSpacing(value);
   if (px === null) return [];
-  const resolved = resolveTokenAliases(tokens);
+  const resolved = suggestableTokens(resolveTokenAliases(tokens));
   const candidates: Array<TokenSuggestion & { px: number }> = [];
   for (const token of resolved) {
     if (tokenSizeFamily(token) !== family && !(family === "typography" && token.category === "typography")) continue;
@@ -469,7 +473,23 @@ export function sizeNeighbors(
       px: tokenPx,
     });
   }
-  const below = candidates.filter((c) => c.px < px).sort((a, b) => b.px - a.px)[0];
-  const above = candidates.filter((c) => c.px > px).sort((a, b) => a.px - b.px)[0];
-  return [below, above].filter((c): c is TokenSuggestion & { px: number } => Boolean(c)).map(({ px: _px, ...rest }) => rest);
+  const byStep = (a: TokenSuggestion & { px: number }, b: TokenSuggestion & { px: number }, nearer: "below" | "above") => {
+    const step = nearer === "below" ? b.px - a.px : a.px - b.px;
+    if (step !== 0) return step;
+    const tokenA = resolved.find((t) => t.name === a.suggestedToken);
+    const tokenB = resolved.find((t) => t.name === b.suggestedToken);
+    if (tokenA && tokenB) return compareTokenPreference(tokenA, tokenB);
+    return a.suggestedToken.localeCompare(b.suggestedToken);
+  };
+  const below = candidates.filter((c) => c.px < px).sort((a, b) => byStep(a, b, "below"))[0];
+  const above = candidates.filter((c) => c.px > px).sort((a, b) => byStep(a, b, "above"))[0];
+  // A value outside the scale is not "between" steps. Name the nearest step
+  // only when it is a 1px near miss; 500px next to a 64px step is not.
+  if (below && above) {
+    return [below, above].map(({ px: _px, ...rest }) => rest);
+  }
+  const edge = below ?? above;
+  if (!edge || Math.abs(edge.px - px) > 1) return [];
+  const { px: _px, ...rest } = edge;
+  return [rest];
 }

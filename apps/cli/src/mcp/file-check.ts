@@ -30,6 +30,7 @@ import {
   extractZIndexSignals,
   collectArbitraryClasses,
   collectJsxDeclaredValues,
+  rewriteArbitraryClassWithVar,
   type RawSignal,
   type SignalContext,
 } from "@buoy-design/scanners";
@@ -323,6 +324,8 @@ export interface FileIssue {
   current: string;
   suggested?: string;
   tokenSuggestions?: string[];
+  /** Tailwind class the literal came from, when the value was an arbitrary utility. */
+  fullClass?: string;
   /** The exact line rewrite, when the swap is unambiguous; agents apply it as-is. */
   edit?: LineEdit;
 }
@@ -345,6 +348,16 @@ export function lineEdit(issue: FileIssue, lineText: string | undefined): LineEd
   const isSass = /\.(scss|sass)$/i.test(issue.file);
   if (token.startsWith("$") && !isSass) return null;
   if (!token.startsWith("var(") && !token.startsWith("$")) return null;
+  // An arbitrary class has to stay a class Tailwind can compile. Replacing
+  // only the literal turns `text-[17px]` into `text-[var(--x)]`, which
+  // Tailwind reads as a colour.
+  if (issue.fullClass && token.startsWith("var(")) {
+    const rewritten = rewriteArbitraryClassWithVar(issue.fullClass, token);
+    if (!rewritten) return null;
+    const occurrences = lineText.split(issue.fullClass).length - 1;
+    if (occurrences !== 1) return null;
+    return { line: issue.line, before: lineText, after: lineText.replace(issue.fullClass, rewritten) };
+  }
   const occurrences = lineText.split(issue.current).length - 1;
   if (occurrences !== 1) return null;
   return { line: issue.line, before: lineText, after: lineText.replace(issue.current, token) };
@@ -402,7 +415,10 @@ export function issuesFromSignals(signals: RawSignal[], allTokens: DesignToken[]
   const issues: FileIssue[] = [];
   for (const s of signals) {
     const current = String(s.value);
-    const key = `${s.location.path}:${s.location.line}:${s.type}:${current}`;
+    const fullClass = typeof (s.metadata as { fullClass?: unknown } | undefined)?.fullClass === "string"
+      ? (s.metadata as { fullClass: string }).fullClass
+      : undefined;
+    const key = `${s.location.path}:${s.location.line}:${s.type}:${current}:${fullClass ?? ""}`;
     if (seen.has(key)) continue;
     seen.add(key);
     const category = SIGNAL_CATEGORY[s.type];
@@ -431,6 +447,7 @@ export function issuesFromSignals(signals: RawSignal[], allTokens: DesignToken[]
           ? `Hardcoded ${label} ${current} (${neighbors})`
           : `Hardcoded ${label} ${current} (no matching token)`,
       current,
+      ...(fullClass ? { fullClass } : {}),
       ...(first ? { suggested, tokenSuggestions: matches.map((m) => tokenRef(tokens.find((t) => t.name === m.name) ?? { name: m.name, aliases: [] }, tokens)) } : {}),
     });
   }

@@ -711,10 +711,13 @@ export class SemanticDiffEngine {
         else {
           const family = sv.type === "fontSize" ? "typography" : propertySizeFamily(sv.property) === "radius" ? "radius" : "spacing";
           const neighbors = options.availableTokens ? sizeNeighbors(sv.value, options.availableTokens, family) : [];
-          if (neighbors.length > 0) {
+          if (neighbors.length === 2) {
             nearMisses.push(
               `${sv.value} sits between ${neighbors.map((n) => `${n.suggestedToken} (${n.tokenValue})`).join(" and ")}; not the same value`,
             );
+          } else if (neighbors.length === 1) {
+            const only = neighbors[0]!;
+            nearMisses.push(`${sv.value} is close to ${only.suggestedToken} (${only.tokenValue}) but not the same value`);
           } else if (best && best.confidence >= 0.9) {
             nearMisses.push(`${sv.value} is close to ${best.suggestedToken} but not the same value`);
           }

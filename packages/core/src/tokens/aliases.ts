@@ -76,10 +76,12 @@ export function resolveTokenAliases<T extends DesignToken>(tokens: T[]): T[] {
   return tokens.map(resolveOne);
 }
 
-/** Primitive palette steps (`color.green.6`, `palette.ink.9`), not semantic roles. */
+/** Primitive palette steps (`color.green.6`, `--cds-color-green-6`, `--acme-color-green-6`), not semantic roles. */
 export function isPrimitiveTokenName(name: string): boolean {
-  const n = name.replace(/^--/, "").replace(/^cds-/, "").toLowerCase();
-  return /^(color|palette)([.-]|$)/.test(n);
+  const n = name.replace(/^--/, "").toLowerCase();
+  if (/^(color|palette)([.-]|$)/.test(n)) return true;
+  // A CSS-variable prefix (`cds-`, `acme-`) sits in front of the palette path.
+  return /(?:^|[.-])(color|palette)[.-]/.test(n);
 }
 
 /**
@@ -89,7 +91,9 @@ export function isPrimitiveTokenName(name: string): boolean {
 export function compareTokenPreference(a: DesignToken, b: DesignToken): number {
   const rank = (t: DesignToken): number => {
     let n = 0;
-    if ((t.aliases?.length ?? 0) > 0) n -= 2;
+    // Generated CSS-variable twins copy the source name into `aliases`. That
+    // is not a semantic alias, so the twin does not get the alias bonus.
+    if ((t.aliases?.length ?? 0) > 0 && !t.metadata?.generatedCssVariable) n -= 2;
     if (isPrimitiveTokenName(t.name)) n += 2;
     if (t.metadata?.deprecated) n += 1;
     if (t.name.startsWith("--")) n += 0.25;
