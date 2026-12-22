@@ -8,6 +8,7 @@ import * as glob from 'glob';
 vi.mock('fs', () => ({
   readFileSync: vi.fn(),
   existsSync: vi.fn().mockReturnValue(false),
+  realpathSync: vi.fn((path: string) => path),
 }));
 
 vi.mock('glob', () => ({

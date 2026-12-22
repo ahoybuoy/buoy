@@ -2,7 +2,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { parseTokenFile } from "@buoy-design/core";
 import { findTokensByValue, summarizeToken } from "@buoy-design/cli";
-import { assertSafeSnippetFilename, auditSnippet } from "./audit.js";
+import {
+  assertSafeSnippetFilename,
+  auditSnippet,
+  preflightProjectAudit,
+} from "./audit.js";
 import { chargeOrThrow } from "./charge.js";
 import { clonePublicGitHubRepo, cleanupClone } from "./github.js";
 import { parseActorInput } from "./input.js";
@@ -167,6 +171,7 @@ export function createBuoyActorMcpServer(
         });
         const cloned = await clonePublicGitHubRepo(input);
         workDir = cloned.workDir;
+        await preflightProjectAudit(cloned.projectRoot, input);
         await chargeOrThrow(CHARGE_EVENTS.driftAudit, {
           requestId: chargeContext.requestId,
         });

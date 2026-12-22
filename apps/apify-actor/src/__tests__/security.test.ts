@@ -1,7 +1,9 @@
 import { request } from "node:http";
 import {
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -9,7 +11,8 @@ import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TokenScanner } from "@buoy-design/scanners/git";
+import { checkFiles, ScanOrchestrator } from "@buoy-design/cli";
+import { ReactComponentScanner, TokenScanner } from "@buoy-design/scanners/git";
 import { auditSnippet } from "../audit.js";
 import { setChargeAdapter } from "../charge.js";
 import {
@@ -25,7 +28,11 @@ import {
   MAX_MCP_CODE_BYTES,
   MAX_TOKENS_BYTES,
 } from "../limits.js";
-import { loadSafeProjectConfig, UnsafeConfigError } from "../safe-config.js";
+import {
+  loadSafeProjectConfig,
+  UnsafeConfigError,
+  writeInlineTokens,
+} from "../safe-config.js";
 
 let started: StartedServer | undefined;
 
@@ -153,6 +160,58 @@ describe("path traversal and symlink containment", () => {
     });
     expect(loaded.config.sources.tokens?.files).toEqual(["tokens.css"]);
     expect(loaded.warnings.join("\n")).toMatch(/escapes the project root/);
+  });
+
+  it("does not scan a component symlink that resolves outside the project root", async () => {
+    const outside = tempDir("buoy-react-out-");
+    writeFileSync(
+      join(outside, "Secret.tsx"),
+      `export function LeakedSecret() { return <div style={{ color: "#ff00aa" }} />; }\n`,
+    );
+    const root = tempDir("buoy-react-in-");
+    writeFileSync(
+      join(root, "Keep.tsx"),
+      `export function Keep() { return <div />; }\n`,
+    );
+    symlinkSync(join(outside, "Secret.tsx"), join(root, "Leak.tsx"));
+
+    const scanner = new ReactComponentScanner({
+      projectRoot: root,
+      include: ["**/*.tsx", "../**/*.tsx"],
+    });
+    const result = await scanner.scan();
+    expect(result.items.some((item) => item.name === "LeakedSecret")).toBe(
+      false,
+    );
+    expect(result.items.some((item) => item.name === "Keep")).toBe(true);
+
+    const issues = await checkFiles(["Leak.tsx", "Keep.tsx"], root, []);
+    expect(JSON.stringify(issues)).not.toMatch(/#ff00aa/i);
+  });
+
+  it("does not apply a DESIGN.md symlink that resolves outside the project root", async () => {
+    const outside = tempDir("buoy-design-out-");
+    writeFileSync(
+      join(outside, "DESIGN.md"),
+      `---\nname: Leaked\ncolors:\n  leaked-secret: "#abcdef"\n---\n`,
+    );
+    const root = tempDir("buoy-design-in-");
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "tokens.css"), ":root { --ok: #111111; }\n");
+    symlinkSync(join(outside, "DESIGN.md"), join(root, "DESIGN.md"));
+
+    const orchestrator = new ScanOrchestrator(
+      {
+        project: { name: "fixture" },
+        sources: { tokens: { enabled: true, files: ["src/tokens.css"] } },
+        drift: { ignore: [], severity: {} },
+      } as any,
+      root,
+    );
+    const result = await orchestrator.scan({ sources: ["tokens"] });
+    expect(result.tokens.some((token) => token.name === "leaked-secret")).toBe(
+      false,
+    );
   });
 });
 
@@ -374,5 +433,26 @@ describe("correctness fixes", () => {
     const malformed = await requestWithHost(started.port, "bad host");
     expect(malformed.status).toBe(400);
     expect(malformed.body).toMatch(/Malformed Host/);
+  });
+
+  it("unlinks a pre-existing token symlink instead of overwriting the target", async () => {
+    const outside = tempDir("buoy-token-out-");
+    const secret = join(outside, "secret.json");
+    writeFileSync(secret, '{"keep":true}\n');
+    const root = tempDir("buoy-token-in-");
+    symlinkSync(secret, join(root, ".buoy-actor-tokens.json"));
+    symlinkSync(secret, join(root, ".buoy-actor-tokens.css"));
+
+    await writeInlineTokens(root, { color: { primary: "#1a73e8" } });
+    expect(readFileSync(secret, "utf8")).toBe('{"keep":true}\n');
+    expect(lstatSync(join(root, ".buoy-actor-tokens.json")).isSymbolicLink()).toBe(
+      false,
+    );
+
+    await writeInlineTokens(root, ":root { --x: 1px; }\n");
+    expect(readFileSync(secret, "utf8")).toBe('{"keep":true}\n');
+    expect(lstatSync(join(root, ".buoy-actor-tokens.css")).isSymbolicLink()).toBe(
+      false,
+    );
   });
 });

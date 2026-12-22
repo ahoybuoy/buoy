@@ -1,7 +1,6 @@
 import { SignalAwareScanner, ScanResult, ScannerConfig } from '../base/index.js';
 import type { Component, PropDefinition } from '@buoy-design/core';
 import { createComponentId } from '@buoy-design/core';
-import { readFile } from 'fs/promises';
 import { relative, basename } from 'path';
 import {
   createScannerSignalCollector,
@@ -637,7 +636,7 @@ export class TemplateScanner extends SignalAwareScanner<Component, TemplateScann
   }
 
   private async parseFile(filePath: string): Promise<Component | null> {
-    const content = await readFile(filePath, 'utf-8');
+    const content = await this.readProjectFile(filePath);
     const relativePath = relative(this.config.projectRoot, filePath);
     const templateType = templateTypeForFile(relativePath, this.config.templateType);
 

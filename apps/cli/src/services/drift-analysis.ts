@@ -22,7 +22,7 @@ import { consolidateRepeatedPatterns } from "./repeated-patterns.js";
 import { checkStylesheets, stylesheetIssuesToDrifts } from "./stylesheet-drift.js";
 import { getSeverityWeight, classifyFileContext, countHardcodedValues, designValueTokens, findStringLiterals, type ExemptFileContext, type NotedValue } from "@buoy-design/core";
 import { IntentJudge } from "./intent-judge.js";
-import { readFileSync } from "fs";
+import { readContainedFileSync } from "../scan/containment.js";
 import {
   TailwindScanner,
   ScanCache,
@@ -127,7 +127,7 @@ export function createFileClassifier(projectRoot: string): (path: string) => Exe
     if (cache.has(path)) return cache.get(path)!;
     let content: string | undefined;
     try {
-      content = readFileSync(resolve(projectRoot, path), "utf-8");
+      content = readContainedFileSync(projectRoot, resolve(projectRoot, path), "utf-8") ?? undefined;
     } catch {
       content = undefined;
     }

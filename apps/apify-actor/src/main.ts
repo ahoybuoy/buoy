@@ -1,5 +1,5 @@
 import { Actor } from "apify";
-import { auditProjectDirectory } from "./audit.js";
+import { auditProjectDirectory, preflightProjectAudit } from "./audit.js";
 import { chargeOrThrow } from "./charge.js";
 import { cleanupClone, clonePublicGitHubRepo } from "./github.js";
 import {
@@ -20,6 +20,7 @@ async function runActorMode(): Promise<void> {
   try {
     const cloned = await clonePublicGitHubRepo(input);
     workDir = cloned.workDir;
+    await preflightProjectAudit(cloned.projectRoot, input);
     await chargeOrThrow(CHARGE_EVENTS.driftAudit);
     const result = await auditProjectDirectory(cloned.projectRoot, {
       ...input,

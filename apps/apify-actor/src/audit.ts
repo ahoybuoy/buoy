@@ -19,10 +19,25 @@ import type {
   RepoAuditResult,
   SnippetAuditResult,
 } from "./types.js";
-import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, mkdir, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
+import type { LoadedActorConfig } from "./safe-config.js";
 import { parseTokenFile, type DesignToken } from "@buoy-design/core";
+
+export async function preflightProjectAudit(
+  projectRoot: string,
+  input: Pick<ActorInput, "config" | "maxFiles">,
+): Promise<{
+  maxFiles: number;
+  loaded: LoadedActorConfig;
+  warnings: string[];
+}> {
+  const maxFiles = input.maxFiles ?? 4_000;
+  await assertWithinMaxFiles(projectRoot, maxFiles);
+  const loaded = await loadSafeProjectConfig(projectRoot, input.config);
+  return { maxFiles, loaded, warnings: loaded.warnings };
+}
 
 export async function auditProjectDirectory(
   projectRoot: string,
@@ -38,11 +53,10 @@ export async function auditProjectDirectory(
   >,
 ): Promise<RepoAuditResult> {
   const warnings: string[] = [];
-  const maxFiles = input.maxFiles ?? 4_000;
-  await assertWithinMaxFiles(projectRoot, maxFiles);
-
-  const loaded = await loadSafeProjectConfig(projectRoot, input.config);
-  warnings.push(...loaded.warnings);
+  const preflight = await preflightProjectAudit(projectRoot, input);
+  warnings.push(...preflight.warnings);
+  const maxFiles = preflight.maxFiles;
+  const loaded = preflight.loaded;
 
   const tokenPath = await writeInlineTokens(projectRoot, input.tokens);
   const config = tokenPath
@@ -75,8 +89,28 @@ export async function auditProjectDirectory(
       ignore: ["**/node_modules/**", "**/dist/**", "**/.git/**"],
       nodir: true,
     });
+    const containedUiFiles: string[] = [];
+    let rootReal = projectRoot;
+    try {
+      rootReal = await realpath(projectRoot);
+    } catch {
+      rootReal = projectRoot;
+    }
+    for (const file of uiFiles) {
+      const abs = join(projectRoot, file);
+      try {
+        const fileReal = await realpath(abs);
+        const rel = relative(rootReal, fileReal);
+        if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+          continue;
+        }
+        containedUiFiles.push(file);
+      } catch {
+        continue;
+      }
+    }
     const lineIssues = await checkFiles(
-      uiFiles.slice(0, maxFiles),
+      containedUiFiles.slice(0, maxFiles),
       projectRoot,
       analysis.tokens,
     );

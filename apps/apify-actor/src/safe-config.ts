@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { lstat, unlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
@@ -247,6 +247,31 @@ export async function loadSafeProjectConfig(
   return { config: disableRemoteSources(config), warnings };
 }
 
+async function writeTokenFile(path: string, contents: string): Promise<void> {
+  try {
+    const info = await lstat(path);
+    if (info.isSymbolicLink()) {
+      await unlink(path);
+    } else if (!info.isFile()) {
+      throw new UnsafeConfigError(
+        `Refusing to overwrite non-file token path ${path}`,
+      );
+    }
+  } catch (error) {
+    if (
+      !(
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        (error as { code?: string }).code === "ENOENT"
+      )
+    ) {
+      throw error;
+    }
+  }
+  await writeFile(path, contents, "utf8");
+}
+
 export async function writeInlineTokens(
   projectRoot: string,
   tokens: unknown,
@@ -257,14 +282,14 @@ export async function writeInlineTokens(
     if (!trimmed) return null;
     if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
       const path = join(projectRoot, ".buoy-actor-tokens.json");
-      await writeFile(path, trimmed, "utf8");
+      await writeTokenFile(path, trimmed);
       return path;
     }
     const path = join(projectRoot, ".buoy-actor-tokens.css");
-    await writeFile(path, trimmed, "utf8");
+    await writeTokenFile(path, trimmed);
     return path;
   }
   const path = join(projectRoot, ".buoy-actor-tokens.json");
-  await writeFile(path, JSON.stringify(tokens, null, 2), "utf8");
+  await writeTokenFile(path, JSON.stringify(tokens, null, 2));
   return path;
 }
