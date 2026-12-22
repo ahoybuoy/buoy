@@ -16,6 +16,7 @@ export {
   tokenSizeFamily,
   type SizeFamily,
   type TokenSuggestion,
+  sizeNeighbors,
 } from "./token-suggestions.js";
 
 // String utilities

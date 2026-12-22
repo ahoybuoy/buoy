@@ -136,6 +136,12 @@ export const TokenMetadataSchema = z.object({
    * (designValueTokens).
    */
   nameOnly: z.boolean().optional(),
+  /**
+   * A CSS custom-property twin generated from a token path
+   * (`withCssVariableAliases`). It is not a semantic alias: if the source
+   * value changes by theme, the twin stays withheld.
+   */
+  generatedCssVariable: z.boolean().optional(),
 });
 
 // Main Token schema
@@ -201,6 +207,20 @@ export function fixedValueTokens<T extends DesignToken>(tokens: T[]): T[] {
     values.set(token.name, set);
   }
   return tokens.filter((token) => (values.get(token.name)?.size ?? 0) <= 1);
+}
+
+/**
+ * Tokens a hardcoded literal may be rewritten to. Semantic aliases stay
+ * eligible even when a dark theme gives the same name another value: the
+ * point of the alias is to follow that theme. A CSS variable that is white
+ * only in light mode is still withheld.
+ */
+export function suggestableTokens<T extends DesignToken>(tokens: T[]): T[] {
+  const fixed = new Set(fixedValueTokens(tokens).map((token) => token.id));
+  return tokens.filter((token) => {
+    if (token.metadata?.generatedCssVariable) return fixed.has(token.id);
+    return fixed.has(token.id) || (token.aliases?.length ?? 0) > 0;
+  });
 }
 
 // Units a design length, duration, angle or ratio is written in.

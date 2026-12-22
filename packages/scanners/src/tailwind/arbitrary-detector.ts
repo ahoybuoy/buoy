@@ -1,9 +1,9 @@
-import { exactTailwindClass, type ThemeSizes } from './exact-class.js';
+import { exactTailwindClass, normalizeHexColor, type ThemeSizes } from './exact-class.js';
 import { readFileSync } from 'fs';
 import { glob } from 'glob';
 import { relative } from 'path';
 import type { DriftSignal, DriftSource } from '@buoy-design/core';
-import { classifyFileContext, isTailwindDesignValue, lineIntent, parseArbitraryClass, type IntentEvidence } from '@buoy-design/core';
+import { classifyFileContext, compareTokenPreference, isTailwindDesignValue, lineIntent, parseArbitraryClass, type DesignToken, type IntentEvidence } from '@buoy-design/core';
 
 export interface ArbitraryValue {
   type: 'color' | 'spacing' | 'size' | 'timing' | 'grid' | 'css-property' | 'border' | 'layout' | 'transform' | 'filter' | 'typography' | 'visual' | 'other';
@@ -33,7 +33,18 @@ export interface ArbitraryDetectorConfig {
   themeSizes?: ThemeSizes;
   /** Default scales the project replaced, whose classes don't exist there. */
   replacedScales?: ReadonlySet<string>;
+  /** Design-system tokens, used when no Tailwind theme key maps the value. */
+  designTokens?: TailwindDesignToken[];
 }
+
+/** Token fields the arbitrary-value fixer reads. */
+export type TailwindDesignToken = {
+  name: string;
+  category?: string;
+  aliases?: string[];
+  metadata?: { deprecated?: boolean; generatedCssVariable?: boolean; alternateValues?: unknown[] };
+  value: { type: string; hex?: string; value?: unknown; unit?: string };
+};
 
 /** A value used in this many files is a de facto step: propose it, don't snap it. */
 export const REPEATED_VALUE_FILES = 3;
@@ -1095,6 +1106,7 @@ export class ArbitraryValueDetector {
       themeColors: this.config.themeColors,
       themeSizes: this.config.themeSizes,
       replaced: this.config.replacedScales,
+      designTokens: this.config.designTokens,
       filesUsing: repeated,
     });
 
@@ -1140,7 +1152,7 @@ export function arbitraryValueKind(fullClass: string): { kind: string; fix: stri
  */
 export function describeArbitraryValues(
   values: ArbitraryValue[],
-  options: { themeColors?: Map<string, string>; themeSizes?: ThemeSizes; replaced?: ReadonlySet<string>; filesUsing?: (v: ArbitraryValue) => number } = {},
+  options: { themeColors?: Map<string, string>; themeSizes?: ThemeSizes; replaced?: ReadonlySet<string>; filesUsing?: (v: ArbitraryValue) => number; designTokens?: TailwindDesignToken[] } = {},
 ): { message: string; fix: string; tokenSuggestions: string[]; proposals: string[] } {
   const classes = [...new Set(values.map((v) => baseClass(v.fullClass)))];
   const kinds = [...new Set(values.map((v) => arbitraryValueKind(v.fullClass).kind))];
@@ -1154,7 +1166,7 @@ export function describeArbitraryValues(
   const exactAsWritten = new Map<string, string>();
   for (const v of values) {
     const cls = baseClass(v.fullClass);
-    const swap = exactTailwindClass(v.fullClass, { themeColors: options.themeColors, themeSizes: options.themeSizes, replaced: options.replaced });
+    const swap = tailwindFixClass(v, options);
     if (swap) {
       exactAsWritten.set(v.fullClass, swap);
       if (!exact.has(cls)) exact.set(cls, baseClass(swap));
@@ -1187,4 +1199,175 @@ export function describeArbitraryValues(
 /** The class without variant prefixes (`md:hover:pt-[4px]` -> `pt-[4px]`). */
 function baseClass(fullClass: string): string {
   return fullClass.replace(/^(?:(?:[^[\]:]|\[[^\]]*\])*:)*/, '');
+}
+
+/**
+ * A class the file can take as written: a Tailwind theme class when one
+ * maps the value, otherwise `bg-[var(--color-blue-6)]` for a design token.
+ * Never `bg-color.blue.6`.
+ */
+function tailwindFixClass(
+  value: ArbitraryValue,
+  options: { themeColors?: Map<string, string>; themeSizes?: ThemeSizes; replaced?: ReadonlySet<string>; designTokens?: TailwindDesignToken[] },
+): string | null {
+  const parts = arbitraryParts(value.fullClass);
+  if (!parts) return null;
+  const exactOptions = { themeColors: options.themeColors, themeSizes: options.themeSizes, replaced: options.replaced };
+  const hex = normalizeHexColor(parts.value);
+  if (hex && options.themeColors?.has(hex)) {
+    const themed = exactTailwindClass(value.fullClass, exactOptions);
+    if (themed) return themed;
+  }
+  const px = lengthPx(parts.value);
+  if (px !== null && themeSizeHas(options.themeSizes, parts.utility, px)) {
+    const themed = exactTailwindClass(value.fullClass, exactOptions);
+    if (themed) return themed;
+  }
+
+  const available = options.designTokens ?? [];
+  const varying = varyingTokenNames(available);
+  const tokens = available.filter((token) => tokenIsFixed(token, varying));
+  const build = (name: string) =>
+    `${parts.prefix}${parts.important}${parts.negative}${parts.utility}-[${lengthHint(parts.utility, parts.value) ? "length:" : ""}var(${name})]${parts.modifier}${parts.importantAfter}`;
+
+  if (hex) {
+    const matches = tokens.filter((t) => t.value.type === "color" && t.value.hex && normalizeHexColor(t.value.hex) === hex && cssName(t, tokens));
+    matches.sort((a, b) => compareTokenPreference(asDesignToken(a), asDesignToken(b)));
+    const token = matches[0];
+    const name = token ? cssName(token, tokens) : null;
+    if (name) return build(name);
+  }
+  if (px !== null) {
+    const family = lengthFamily(parts.utility);
+    if (!family) return exactTailwindClass(value.fullClass, exactOptions);
+    const matches = tokens.filter((t) => tokenLengthPx(t, family) === px && cssName(t, tokens));
+    matches.sort((a, b) => compareTokenPreference(asDesignToken(a), asDesignToken(b)));
+    const token = matches[0];
+    const name = token ? cssName(token, tokens) : null;
+    if (name) return build(name);
+  }
+  return exactTailwindClass(value.fullClass, exactOptions);
+}
+
+/** Rewrite an arbitrary class to a CSS variable, keeping the sign, variants, and type hint. */
+export function rewriteArbitraryClassWithVar(fullClass: string, cssVar: string): string | null {
+  const parts = arbitraryParts(fullClass);
+  if (!parts) return null;
+  const variable = cssVar.startsWith("var(") ? cssVar.slice(4, -1) : cssVar;
+  if (!variable.startsWith("--")) return null;
+  return `${parts.prefix}${parts.important}${parts.negative}${parts.utility}-[${lengthHint(parts.utility, parts.value) ? "length:" : ""}var(${variable})]${parts.modifier}${parts.importantAfter}`;
+}
+
+function arbitraryParts(fullClass: string): { prefix: string; important: string; importantAfter: string; negative: string; utility: string; value: string; modifier: string } | null {
+  const prefix = /^(?:(?:[^[\]:]|\[[^\]]*\])*:)*/.exec(fullClass)?.[0] ?? "";
+  let tail = fullClass.slice(prefix.length);
+  const important = tail.startsWith("!") ? "!" : "";
+  if (important) tail = tail.slice(1);
+  const importantAfter = !important && tail.endsWith("!") ? "!" : "";
+  if (importantAfter) tail = tail.slice(0, -1);
+  const modifier = /\](\/[\w.[\]]+)$/.exec(tail)?.[1] ?? "";
+  const body = modifier ? tail.slice(0, -modifier.length) : tail;
+  const parsed = /^(-?)([a-z][\w-]*)-\[(.+)\]$/.exec(body);
+  if (!parsed) return null;
+  return { prefix, important, importantAfter, negative: parsed[1]!, utility: parsed[2]!, value: parsed[3]!.replace(/_/g, " "), modifier };
+}
+
+function cssName(token: TailwindDesignToken, all: TailwindDesignToken[]): string | null {
+  if (token.name.startsWith("--")) return token.name;
+  if (token.name.startsWith("$")) return null;
+  const twin = all.find((candidate) => candidate.name.startsWith("--") && (candidate.aliases ?? []).includes(token.name));
+  if (twin) return twin.name;
+  const aliased = token.aliases?.find((name) => name.startsWith("--") && all.some((candidate) => candidate.name === name));
+  if (aliased) return aliased;
+  // Do not invent `--spacing-md` from a JSON path. An undeclared variable
+  // replaces a working utility with a value the stylesheet never defines.
+  return null;
+}
+
+function varyingTokenNames(tokens: TailwindDesignToken[]): Set<string> {
+  const values = new Map<string, Set<string>>();
+  for (const token of tokens) {
+    const set = values.get(token.name) ?? new Set<string>();
+    set.add(JSON.stringify(token.value));
+    for (const alt of token.metadata?.alternateValues ?? []) set.add(JSON.stringify(alt));
+    values.set(token.name, set);
+  }
+  return new Set([...values].filter(([, set]) => set.size > 1).map(([name]) => name));
+}
+
+function tokenIsFixed(token: TailwindDesignToken, varying: Set<string>): boolean {
+  if (token.name.startsWith("--") && varying.has(token.name)) return false;
+  const alternates = token.metadata?.alternateValues ?? [];
+  if (alternates.length === 0) return true;
+  // A semantic alias may follow the theme. A generated twin or a bare CSS
+  // variable that changes value is not a replacement for a fixed literal.
+  if (token.metadata?.generatedCssVariable || token.name.startsWith("--")) return false;
+  return (token.aliases?.length ?? 0) > 0;
+}
+
+function asDesignToken(token: TailwindDesignToken): DesignToken {
+  return {
+    id: token.name,
+    name: token.name,
+    category: (token.category as DesignToken["category"]) ?? "other",
+    value: token.value as DesignToken["value"],
+    source: { type: "json", path: "tokens.json" },
+    aliases: token.aliases ?? [],
+    usedBy: [],
+    metadata: token.metadata ?? {},
+    scannedAt: new Date(0),
+  };
+}
+
+function lengthHint(utility: string, value: string): boolean {
+  const bare = value.replace(/^(color|length|size|number|percentage):/, "");
+  if (!/^-?(?:\d|\.\d)/.test(bare)) return false;
+  return utility === "text" || utility === "leading" || utility === "tracking"
+    || /^(border|outline|ring|divide)(-|$)/.test(utility);
+}
+
+function lengthFamily(utility: string): "radius" | "font" | "leading" | "border" | "spacing" | null {
+  if (/^rounded/.test(utility)) return "radius";
+  if (utility === "text") return "font";
+  if (utility === "leading" || utility === "tracking") return "leading";
+  if (/^(border|outline|ring|divide)(-|$)/.test(utility)) return "border";
+  if (/^(p|px|py|pt|pr|pb|pl|ps|pe|m|mx|my|mt|mr|mb|ml|ms|me|gap|gap-x|gap-y|space-x|space-y|inset|inset-x|inset-y|top|right|bottom|left|start|end|scroll-)/.test(utility)) {
+    return "spacing";
+  }
+  return null;
+}
+
+function lengthPx(value: string): number | null {
+  const m = /^(-?\d*\.?\d+)px$/.exec(value.trim());
+  return m ? parseFloat(m[1]!) : null;
+}
+
+function themeSizeHas(sizes: ThemeSizes | undefined, utility: string, px: number): boolean {
+  if (!sizes) return false;
+  if (utility === "text") return sizes.text.has(px);
+  if (/^rounded/.test(utility)) return sizes.radius.has(px);
+  return sizes.spacing.has(px);
+}
+
+function tokenLengthPx(
+  token: { name: string; category?: string; value: { type: string; value?: unknown; unit?: string } },
+  family: "radius" | "font" | "leading" | "border" | "spacing",
+): number | null {
+  const n = token.name.toLowerCase();
+  if (family === "radius" && !/radius|rounded/.test(n)) return null;
+  if (family === "font" && !/font-?size|fontsize/.test(n) && token.category !== "typography") return null;
+  if (family === "leading" && !/line-?height|leading/.test(n) && token.category !== "typography") return null;
+  if (family === "leading" && /font-?size|fontsize/.test(n)) return null;
+  if (family === "border" && (/radius|rounded/.test(n) || !(/border|outline|ring|stroke/.test(n) || token.category === "border"))) return null;
+  if (family === "spacing" && (/radius|rounded|font|border|outline|ring/.test(n) || token.category === "typography" || token.category === "border")) return null;
+  if (token.value.type === "spacing" && typeof token.value.value === "number") {
+    if (token.value.unit === "em") return null;
+    return token.value.unit === "rem" ? token.value.value * 16 : token.value.value;
+  }
+  if (token.value.type === "raw" && typeof token.value.value === "string") {
+    const m = /^(-?\d*\.?\d+)(px|rem)$/.exec(token.value.value.trim());
+    if (!m) return null;
+    return m[2] === "rem" ? parseFloat(m[1]!) * 16 : parseFloat(m[1]!);
+  }
+  return null;
 }
