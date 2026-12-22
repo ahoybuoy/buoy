@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -70,6 +70,25 @@ describe("Buoy drift audit", () => {
         (issue) => issue.suggested || issue.tokenSuggestions?.length,
       ),
     ).toBe(true);
+  });
+
+  it("does not leak values from a stylesheet symlink that escapes the project root", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "buoy-actor-out-"));
+    writeFileSync(
+      join(outside, "secret.css"),
+      ":root { --leaked-secret: #c0ffee; }\n.leak { color: #c0ffee; }\n",
+    );
+    const root = writeFixture();
+    symlinkSync(join(outside, "secret.css"), join(root, "src", "leak.css"));
+
+    const result = await auditProjectDirectory(root, {
+      repositoryUrl: "https://github.com/example/fixture",
+      includeFixes: true,
+      maxFiles: 100,
+    });
+    const haystack = JSON.stringify(result);
+    expect(haystack).not.toMatch(/#c0ffee|leaked-secret/i);
+    expect(result.summary.componentCount).toBeGreaterThan(0);
   });
 
   it("lists supported drift rules from Buoy core", () => {

@@ -38,10 +38,22 @@ import {
 } from "@buoy-design/core";
 import { glob } from "glob";
 import { minimatch } from "minimatch";
-import { readFile } from "fs/promises";
+import { readContainedFile } from "../scan/containment.js";
 import { existsSync } from "fs";
 import { dirname, extname, resolve } from "path";
 import type { UnloadedTokenFile } from "../scan/token-reach.js";
+
+async function readProjectFile(
+  projectRoot: string,
+  filePath: string,
+  _encoding: BufferEncoding = "utf-8",
+): Promise<string> {
+  const content = await readContainedFile(projectRoot, filePath, "utf-8");
+  if (content === null) {
+    throw new Error(`Refusing to read file outside project root: ${filePath}`);
+  }
+  return content;
+}
 
 /**
  * Finding types that proved unreliable in the 2026-09 audit of six well-known
@@ -1208,7 +1220,7 @@ export class DriftAnalysisService {
     for (const file of files) {
       let content = "";
       try {
-        content = await readFile(resolve(this.projectRoot, file), "utf-8");
+        content = await readProjectFile(this.projectRoot, resolve(this.projectRoot, file));
       } catch {
         continue;
       }
@@ -1244,7 +1256,7 @@ export class DriftAnalysisService {
 
       let content = "";
       try {
-        content = await readFile(filePath, "utf-8");
+        content = await readProjectFile(this.projectRoot, filePath);
       } catch {
         continue;
       }
@@ -1380,7 +1392,7 @@ export class DriftAnalysisService {
 
     for (const barrelFile of barrelFiles.slice(0, 200)) {
       try {
-        const content = await readFile(resolve(cwd, barrelFile), "utf-8");
+        const content = await readProjectFile(cwd, resolve(cwd, barrelFile), "utf-8");
 
         // Check for named re-exports: export { Button, Card } from './components'
         const namedPattern = /export\s*\{\s*([^}]+)\s*\}\s*from/g;
@@ -1449,7 +1461,7 @@ export class DriftAnalysisService {
 
     for (const file of sourceFiles.slice(0, 200)) {
       try {
-        const content = await readFile(resolve(cwd, file), "utf-8");
+        const content = await readProjectFile(cwd, resolve(cwd, file), "utf-8");
         if (!content.includes("import(")) continue; // Quick check before regex
 
         const dynamicPattern = /import\(\s*['"]([^'"]+)['"]\s*\)/g;
@@ -1508,7 +1520,7 @@ export class DriftAnalysisService {
 
     for (const file of templateFiles.slice(0, 300)) {
       try {
-        const content = await readFile(resolve(cwd, file), "utf-8");
+        const content = await readProjectFile(cwd, resolve(cwd, file), "utf-8");
 
         // Match PascalCase component tags: <MyComponent or <MyComponent>
         const pascalPattern = /<([A-Z][a-zA-Z0-9]*)\s*/g;
@@ -1560,7 +1572,7 @@ export class DriftAnalysisService {
 
     for (const file of sourceFiles.slice(0, 100)) {
       try {
-        const content = await readFile(resolve(cwd, file), "utf-8");
+        const content = await readProjectFile(cwd, resolve(cwd, file), "utf-8");
         if (!content.includes(".component(")) continue;
 
         // Match: app.component('Name', ...) or Vue.component('Name', ...)
@@ -1593,7 +1605,7 @@ export class DriftAnalysisService {
 
     for (const file of moduleFiles.slice(0, 50)) {
       try {
-        const content = await readFile(resolve(cwd, file), "utf-8");
+        const content = await readProjectFile(cwd, resolve(cwd, file), "utf-8");
         if (!content.includes("declarations")) continue;
 
         // Match declarations: [Component1, Component2, ...]
@@ -1654,7 +1666,7 @@ export class DriftAnalysisService {
 
     for (const file of storyFiles.slice(0, 200)) {
       try {
-        const content = await readFile(resolve(cwd, file), "utf-8");
+        const content = await readProjectFile(cwd, resolve(cwd, file), "utf-8");
 
         // Match named imports: import { Button, Card } from '...'
         const importPattern = /import\s*\{\s*([^}]+)\s*\}\s*from/g;
@@ -1717,7 +1729,7 @@ export class DriftAnalysisService {
 
     for (const file of files.slice(0, 500)) {
       try {
-        const content = await readFile(resolve(cwd, file), "utf-8");
+        const content = await readProjectFile(cwd, resolve(cwd, file), "utf-8");
 
         // Match customElements.define('tag-name', ClassName)
         const definePattern =
@@ -1788,7 +1800,7 @@ export class DriftAnalysisService {
 
     for (const file of testFiles.slice(0, 300)) {
       try {
-        const content = await readFile(resolve(cwd, file), "utf-8");
+        const content = await readProjectFile(cwd, resolve(cwd, file), "utf-8");
 
         // Match named imports: import { Button, Card } from '...'
         const importPattern = /import\s*\{\s*([^}]+)\s*\}\s*from/g;
@@ -1844,7 +1856,7 @@ export class DriftAnalysisService {
 
     for (const file of sourceFiles.slice(0, 500)) {
       try {
-        const content = await readFile(resolve(cwd, file), "utf-8");
+        const content = await readProjectFile(cwd, resolve(cwd, file), "utf-8");
 
         // forwardRef(Component) / React.forwardRef(Component)
         const forwardRefPattern =
@@ -1952,7 +1964,7 @@ export class DriftAnalysisService {
   ): Promise<void> {
     const cwd = this.projectRoot;
     try {
-      const pkgContent = await readFile(resolve(cwd, "package.json"), "utf-8");
+      const pkgContent = await readProjectFile(cwd, resolve(cwd, "package.json"), "utf-8");
       const pkg = JSON.parse(pkgContent);
 
       // Detect if this is a component library by checking for:
@@ -1975,7 +1987,7 @@ export class DriftAnalysisService {
 
       for (const barrel of rootBarrels) {
         try {
-          const content = await readFile(resolve(cwd, barrel), "utf-8");
+          const content = await readProjectFile(cwd, resolve(cwd, barrel), "utf-8");
 
           // Named exports: export { Button, Card } from '...'
           const namedPattern = /export\s*\{\s*([^}]+)\s*\}\s*from/g;
@@ -2070,7 +2082,7 @@ export class DriftAnalysisService {
 
     for (const file of sourceFiles.slice(0, 500)) {
       try {
-        const content = await readFile(resolve(cwd, file), "utf-8");
+        const content = await readProjectFile(cwd, resolve(cwd, file), "utf-8");
 
         // Match component names used as values in these contexts:
         // 1. JSX prop value:  ={ComponentName}  or ={ComponentName}
@@ -2116,7 +2128,7 @@ export class DriftAnalysisService {
 
     for (const file of files) {
       try {
-        const content = await readFile(file, "utf-8");
+        const content = await readProjectFile(cwd, file);
         const relativePath = file.replace(cwd + "/", "");
         // Tests, stories, email templates and artwork are not the product UI.
         if (classifyFileContext(relativePath, content)) continue;

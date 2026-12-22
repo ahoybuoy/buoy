@@ -97,14 +97,17 @@ describe("preflight before charge", () => {
     expect(charges).toEqual([]);
   });
 
-  it("does not charge when the repo config is a symlink escape", async () => {
+  it("strips a repo config symlink escape before scanning", async () => {
     const charges: string[] = [];
     setChargeAdapter(async (eventName) => {
       charges.push(eventName);
       return { eventChargeLimitReached: false, chargedCount: 1 };
     });
     const outside = mkdtempSync(join(tmpdir(), "buoy-preflight-out-"));
-    writeFileSync(join(outside, "secret.yaml"), "project:\n  name: leaked\n");
+    writeFileSync(
+      join(outside, "secret.yaml"),
+      "project:\n  name: leaked-from-outside\n",
+    );
     const root = fixtureRoot();
     symlinkSync(join(outside, "secret.yaml"), join(root, ".buoy.yaml"));
     clonePublicGitHubRepo.mockResolvedValue({
@@ -123,8 +126,8 @@ describe("preflight before charge", () => {
     const result = await auditRepo(started.port, {
       repositoryUrl: "https://github.com/example/fixture",
     });
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/Refusing to read|symlink|outside/i);
-    expect(charges).toEqual([]);
+    expect(result.text).not.toMatch(/leaked-from-outside/);
+    expect(result.isError).toBe(false);
+    expect(charges).toEqual(["drift-audit"]);
   });
 });

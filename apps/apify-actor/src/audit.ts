@@ -23,6 +23,7 @@ import { mkdtemp, rm, writeFile, mkdir, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { LoadedActorConfig } from "./safe-config.js";
+import { stripEscapingSymlinks } from "./symlinks.js";
 import { parseTokenFile, type DesignToken } from "@buoy-design/core";
 
 export async function preflightProjectAudit(
@@ -33,6 +34,7 @@ export async function preflightProjectAudit(
   loaded: LoadedActorConfig;
   warnings: string[];
 }> {
+  await stripEscapingSymlinks(projectRoot);
   const maxFiles = input.maxFiles ?? 4_000;
   await assertWithinMaxFiles(projectRoot, maxFiles);
   const loaded = await loadSafeProjectConfig(projectRoot, input.config);
@@ -53,6 +55,7 @@ export async function auditProjectDirectory(
   >,
 ): Promise<RepoAuditResult> {
   const warnings: string[] = [];
+  await stripEscapingSymlinks(projectRoot);
   const preflight = await preflightProjectAudit(projectRoot, input);
   warnings.push(...preflight.warnings);
   const maxFiles = preflight.maxFiles;

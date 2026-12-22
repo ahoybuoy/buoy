@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { lookup } from "node:dns/promises";
 import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { stripAllSymlinks } from "./symlinks.js";
 import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -383,6 +384,7 @@ export async function clonePublicGitHubRepo(options: {
     }
 
     await assertCloneSize(cloneDir);
+    await stripAllSymlinks(cloneDir);
 
     let projectRoot: string;
     try {
