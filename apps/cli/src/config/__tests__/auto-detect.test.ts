@@ -17,6 +17,7 @@ vi.mock('node:fs/promises', async () => {
   return {
     ...actual,
     readFile: vi.fn(),
+    realpath: vi.fn(async (path: string) => String(path)),
   };
 });
 

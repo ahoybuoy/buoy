@@ -1,0 +1,12 @@
+{
+  "light-read": {
+    "eventTitle": "Light read",
+    "eventDescription": "Metadata lookup: list drift rules or match a literal value to a token.",
+    "eventPriceUsd": 0.005
+  },
+  "drift-audit": {
+    "eventTitle": "Drift audit",
+    "eventDescription": "Full Buoy drift audit of a public GitHub repository or a UI snippet, including health score and fix suggestions.",
+    "eventPriceUsd": 0.05
+  }
+}

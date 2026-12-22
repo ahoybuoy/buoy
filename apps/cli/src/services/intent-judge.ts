@@ -7,8 +7,8 @@
  * line, so it runs only in a full (non-shallow) clone and within a time budget.
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
+import { readContainedFileSync } from "../scan/containment.js";
 import { commitIntent, lineIntent, type IntentEvidence, type NotedValue } from "@buoy-design/core";
 
 export interface IntentCandidate {
@@ -79,7 +79,12 @@ export class IntentJudge {
   private readLines(rel: string): string[] | null {
     if (!this.files.has(rel)) {
       try {
-        this.files.set(rel, readFileSync(resolve(this.projectRoot, rel), "utf8").split("\n"));
+        const content = readContainedFileSync(
+          this.projectRoot,
+          resolve(this.projectRoot, rel),
+          "utf8",
+        );
+        this.files.set(rel, content === null ? null : content.split("\n"));
       } catch {
         this.files.set(rel, null);
       }

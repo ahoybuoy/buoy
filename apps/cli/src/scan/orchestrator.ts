@@ -1,6 +1,7 @@
 // apps/cli/src/scan/orchestrator.ts
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { readContainedFileSync } from "./containment.js";
 import type { Component, DesignToken } from "@buoy-design/core";
 import { parseDesignMd, designMdToTokens } from "@buoy-design/core";
 import type { ScanCache } from "@buoy-design/scanners";
@@ -435,7 +436,8 @@ export class ScanOrchestrator {
     const designMdPath = join(this.projectRoot, "DESIGN.md");
     if (!existsSync(designMdPath)) return { tokens, applied: false };
 
-    const source = readFileSync(designMdPath, "utf8");
+    const source = readContainedFileSync(this.projectRoot, designMdPath, "utf8");
+    if (source === null) return { tokens, applied: false };
     const parsed = parseDesignMd(source);
 
     // If parse produced errors, skip the precedence step (don't break scans

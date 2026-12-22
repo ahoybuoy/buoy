@@ -1,0 +1,19 @@
+{
+  "actorSpecification": 1,
+  "name": "buoy-design-drift",
+  "title": "Buoy Design Drift Auditor",
+  "description": "Audit a public GitHub repository or UI snippet with Buoy's design-system drift engine. Returns a health score, structured findings, and token fix suggestions. Also serves a Streamable HTTP MCP endpoint in Standby mode.",
+  "version": "0.1",
+  "buildTag": "latest",
+  "usesStandbyMode": true,
+  "webServerMcpPath": "/mcp",
+  "minMemoryMbytes": 1024,
+  "maxMemoryMbytes": 4096,
+  "dockerfile": "../Dockerfile",
+  "dockerContextDir": "../../..",
+  "readme": "../README.md",
+  "input": "./input_schema.json",
+  "storages": {
+    "dataset": "./dataset_schema.json"
+  }
+}

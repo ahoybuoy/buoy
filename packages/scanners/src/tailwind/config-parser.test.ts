@@ -6,6 +6,7 @@ import * as fs from 'fs';
 vi.mock('fs', () => ({
   readFileSync: vi.fn(),
   existsSync: vi.fn(),
+  realpathSync: vi.fn((path: string) => path),
 }));
 
 describe('TailwindConfigParser', () => {

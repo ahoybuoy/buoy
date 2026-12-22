@@ -2,7 +2,6 @@ import { SignalAwareScanner, ScanResult, ScannerConfig } from "../base/index.js"
 import type { Component, PropDefinition, HardcodedValue } from "@buoy-design/core";
 import { createComponentId } from "@buoy-design/core";
 import * as ts from "typescript";
-import { readFileSync } from "fs";
 import { relative, dirname } from "path";
 import {
   createScannerSignalCollector,
@@ -143,7 +142,7 @@ export class AngularComponentScanner extends SignalAwareScanner<
 
   private async parseFile(filePath: string): Promise<Component[]> {
     try {
-      const content = readFileSync(filePath, "utf-8");
+      const content = this.readProjectFileSync(filePath);
       const sourceFile = ts.createSourceFile(
         filePath,
         content,
@@ -1628,7 +1627,7 @@ export class AngularComponentScanner extends SignalAwareScanner<
 
     for (const filePath of files) {
       try {
-        const content = readFileSync(filePath, "utf-8");
+        const content = this.readProjectFileSync(filePath);
         const sourceFile = ts.createSourceFile(
           filePath,
           content,
@@ -1783,7 +1782,7 @@ export class AngularComponentScanner extends SignalAwareScanner<
     try {
       const { join } = await import("path");
       const themePath = join(this.config.projectRoot, this.config.materialTheme);
-      const content = readFileSync(themePath, "utf-8");
+      const content = this.readProjectFileSync(themePath);
       const relativePath = this.config.materialTheme;
 
       // Detect Material component style overrides

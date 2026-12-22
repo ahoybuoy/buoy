@@ -2,6 +2,22 @@ import { glob } from "glob";
 import { access } from "fs/promises";
 import { join, isAbsolute } from "path";
 import type { ScanCache } from "../cache/scan-cache.js";
+import {
+  filterContainedFiles,
+  isUnsafeScanPattern,
+  readContainedFile,
+  readContainedFileSync,
+} from "./containment.js";
+
+export {
+  containedRealpath,
+  containedRealpathSync,
+  filterContainedFiles,
+  isPathInsideRoot,
+  isUnsafeScanPattern,
+  readContainedFile,
+  readContainedFileSync,
+} from "./containment.js";
 
 export interface ScannerConfig {
   projectRoot: string;
@@ -388,17 +404,22 @@ export async function validateFilePaths(
   const missing: string[] = [];
 
   for (const pathOrPattern of paths) {
+    if (isUnsafeScanPattern(pathOrPattern, projectRoot)) {
+      missing.push(pathOrPattern);
+      continue;
+    }
     if (isGlobPattern(pathOrPattern)) {
       // It's a glob pattern - expand it
       const matches = (await glob(pathOrPattern, {
         cwd: projectRoot,
         absolute: true,
       })).sort();
+      const contained = await filterContainedFiles(projectRoot, matches);
 
-      if (matches.length > 0) {
-        valid.push(...matches);
+      if (contained.length > 0) {
+        valid.push(...contained);
       } else {
-        // Pattern matched nothing
+        // Pattern matched nothing inside the project root
         missing.push(pathOrPattern);
       }
     } else {
@@ -409,7 +430,9 @@ export async function validateFilePaths(
 
       try {
         await access(absolutePath);
-        valid.push(absolutePath);
+        const contained = await filterContainedFiles(projectRoot, [absolutePath]);
+        if (contained.length > 0) valid.push(...contained);
+        else missing.push(pathOrPattern);
       } catch {
         missing.push(pathOrPattern);
       }
@@ -437,6 +460,15 @@ export abstract class Scanner<T, C extends ScannerConfig = ScannerConfig> {
   /** Get the configured concurrency limit */
   protected get concurrency(): number {
     return this.config.concurrency ?? 10;
+  }
+
+  /** Read a project file only when its realpath stays inside projectRoot. */
+  protected async readProjectFile(filePath: string): Promise<string> {
+    return readContainedFile(this.config.projectRoot, filePath);
+  }
+
+  protected readProjectFileSync(filePath: string): string {
+    return readContainedFileSync(this.config.projectRoot, filePath);
   }
 
   /**
@@ -485,13 +517,21 @@ export abstract class Scanner<T, C extends ScannerConfig = ScannerConfig> {
     const unmatchedPatterns: string[] = [];
 
     for (const pattern of patterns) {
+      if (isUnsafeScanPattern(pattern, this.config.projectRoot)) {
+        unmatchedPatterns.push(pattern);
+        continue;
+      }
       const matches = (await glob(pattern, {
         cwd: this.config.projectRoot,
         ignore,
         absolute: true,
       })).sort();
-      if (matches.length > 0) {
-        allFiles.push(...matches);
+      const contained = await filterContainedFiles(
+        this.config.projectRoot,
+        matches,
+      );
+      if (contained.length > 0) {
+        allFiles.push(...contained);
       } else {
         unmatchedPatterns.push(pattern);
       }

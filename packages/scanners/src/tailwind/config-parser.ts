@@ -1,4 +1,5 @@
-import { readFileSync, existsSync } from 'fs';
+import { existsSync } from 'fs';
+import { readContainedFileSync } from '../base/containment.js';
 import { resolve, relative } from 'path';
 import { glob } from 'glob';
 import type { DesignToken, TokenSource } from '@buoy-design/core';
@@ -130,7 +131,7 @@ export class TailwindConfigParser {
     for (const path of await this.findV3ConfigFiles()) {
       let content: string;
       try {
-        content = stripJsComments(readFileSync(path, 'utf-8'));
+        content = stripJsComments(readContainedFileSync(this.projectRoot, path));
       } catch {
         continue;
       }
@@ -153,7 +154,7 @@ export class TailwindConfigParser {
     const css = await this.findV4CSSFile();
     if (css) {
       try {
-        const content = readFileSync(css, 'utf-8');
+        const content = readContainedFileSync(this.projectRoot, css);
         if (/--color-\*\s*:\s*initial/.test(content)) out.add('colors');
         if (/--text-\*\s*:\s*initial/.test(content)) out.add('fontSize');
         if (/--spacing(-\*)?\s*:\s*initial/.test(content)) out.add('spacing');
@@ -216,7 +217,7 @@ export class TailwindConfigParser {
     if (this.options.cssConfigPaths?.length) {
       for (const cssPath of this.options.cssConfigPaths) {
         if (existsSync(cssPath)) {
-          const content = readFileSync(cssPath, 'utf-8');
+          const content = readContainedFileSync(this.projectRoot, cssPath);
           if (this.isTailwindV4CSS(content)) {
             return cssPath;
           }
@@ -238,7 +239,7 @@ export class TailwindConfigParser {
     for (const pattern of cssPatterns) {
       const path = resolve(this.projectRoot, pattern);
       if (existsSync(path)) {
-        const content = readFileSync(path, 'utf-8');
+        const content = readContainedFileSync(this.projectRoot, path);
         if (this.isTailwindV4CSS(content)) {
           return path;
         }
@@ -268,7 +269,7 @@ export class TailwindConfigParser {
 
       for (const file of files) {
         try {
-          const content = readFileSync(file, 'utf-8');
+          const content = readContainedFileSync(this.projectRoot, file);
           if (this.isTailwindV4CSS(content)) {
             let score = 0;
             // Prefer files with @theme blocks
@@ -312,7 +313,7 @@ export class TailwindConfigParser {
   private async extractFromCSS(
     cssPath: string
   ): Promise<{ theme: Partial<TailwindTheme>; tokens: DesignToken[] }> {
-    const content = readFileSync(cssPath, 'utf-8');
+    const content = readContainedFileSync(this.projectRoot, cssPath);
     const relativePath = relative(this.projectRoot, cssPath);
     const source: TokenSource = { type: 'css', path: relativePath };
 
@@ -858,7 +859,7 @@ export class TailwindConfigParser {
 
   private async extractThemeFromJS(configPath: string): Promise<Partial<TailwindTheme>> {
     // Comments can hold quotes ("Tailwind's default") that would open a string.
-    const content = stripJsComments(readFileSync(configPath, 'utf-8'));
+    const content = stripJsComments(readContainedFileSync(this.projectRoot, configPath));
 
     const theme: Partial<TailwindTheme> = {
       colors: {},

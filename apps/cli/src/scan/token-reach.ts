@@ -12,7 +12,8 @@
  * only it defines. Buoy's own config and docs do not count: naming a file to
  * Buoy does not put it on a page.
  */
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
+import { readContainedFile } from "./containment.js";
 import { basename, extname, join, posix } from "node:path";
 import { glob } from "glob";
 import { minimatch } from "minimatch";
@@ -343,7 +344,13 @@ export async function assessTokenReach(projectRoot: string, tokens: DesignToken[
     try {
       // Unread, a file could hold the only link: judge nothing, as past MAX_FILES.
       if ((await stat(join(projectRoot, rel))).size > MAX_FILE_BYTES) return { unloaded: [] };
-      content = await readFile(join(projectRoot, rel), "utf-8");
+      const contained = await readContainedFile(
+        projectRoot,
+        join(projectRoot, rel),
+        "utf-8",
+      );
+      if (contained === null) continue;
+      content = contained;
     } catch {
       continue;
     }

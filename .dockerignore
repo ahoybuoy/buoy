@@ -1,0 +1,15 @@
+.git
+.github
+.turbo
+.buoy
+node_modules
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+coverage
+docs
+prototype
+test-fixture
+.worktrees
+*.md
+!apps/apify-actor/README.md

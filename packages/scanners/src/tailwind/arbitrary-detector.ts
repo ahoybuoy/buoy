@@ -1,5 +1,5 @@
 import { exactTailwindClass, type ThemeSizes } from './exact-class.js';
-import { readFileSync } from 'fs';
+import { readContainedFileSync } from '../base/containment.js';
 import { glob } from 'glob';
 import { relative } from 'path';
 import type { DriftSignal, DriftSource } from '@buoy-design/core';
@@ -239,7 +239,7 @@ export class ArbitraryValueDetector {
   }
 
   private scanFile(filePath: string): ArbitraryValue[] {
-    const content = readFileSync(filePath, 'utf-8');
+    const content = readContainedFileSync(this.config.projectRoot, filePath);
     const relativePath = relative(this.config.projectRoot, filePath);
     // Icons, email templates, OG images and tests hold literals on purpose.
     if (classifyFileContext(relativePath, content)) return [];

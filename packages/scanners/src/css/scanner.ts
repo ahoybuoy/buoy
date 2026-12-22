@@ -5,8 +5,12 @@
  */
 
 import { glob } from 'glob';
-import { readFile } from 'fs/promises';
 import { join } from 'path';
+import {
+  containedRealpath,
+  isUnsafeScanPattern,
+  readContainedFile,
+} from '../base/containment.js';
 import { analyzeCss, mergeAnalyses, type CssAnalysis } from './analyzer.js';
 import {
   createScannerSignalCollector,
@@ -102,12 +106,18 @@ export class CssScanner {
 
     // Find all CSS files
     for (const pattern of this.options.include) {
+      if (isUnsafeScanPattern(pattern, this.options.projectRoot)) continue;
       const matches = (await glob(pattern, {
         cwd: this.options.projectRoot,
         ignore: this.options.exclude,
         nodir: true
       })).sort();
-      files.push(...matches);
+      for (const match of matches) {
+        const fullPath = join(this.options.projectRoot, match);
+        if (await containedRealpath(this.options.projectRoot, fullPath)) {
+          files.push(match);
+        }
+      }
     }
 
     // Dedupe
@@ -117,7 +127,7 @@ export class CssScanner {
     for (const file of uniqueFiles) {
       try {
         const fullPath = join(this.options.projectRoot, file);
-        const content = await readFile(fullPath, 'utf-8');
+        const content = await readContainedFile(this.options.projectRoot, fullPath);
         const analysis = analyzeCss(content, file);
         analyses.push(analysis);
 

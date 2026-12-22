@@ -3042,4 +3042,26 @@ type SizeType = 'sm' | 'lg';
       }
     });
   });
+
+  describe("project root containment", () => {
+    it("rejects token file patterns that escape the project root", async () => {
+      vol.fromJSON({
+        "/project/tokens.css": ":root { --ok: #111111; }",
+        "/outside/secret.css": ":root { --leaked-secret: #abcdef; }",
+      });
+
+      const scanner = new TokenScanner({
+        projectRoot: "/project",
+        files: ["../outside/*.css", "/outside/secret.css"],
+      });
+      const result = await scanner.scan();
+
+      expect(result.items.some((token) => token.name === "--leaked-secret")).toBe(
+        false,
+      );
+      expect(
+        result.errors.some((error) => error.code === "TOKEN_FILE_OUTSIDE_ROOT"),
+      ).toBe(true);
+    });
+  });
 });

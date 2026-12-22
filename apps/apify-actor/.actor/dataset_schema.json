@@ -1,0 +1,41 @@
+{
+  "actorSpecification": 1,
+  "fields": {
+    "type": "object",
+    "properties": {
+      "type": { "type": "string", "description": "summary, drift, or fix" },
+      "repositoryUrl": { "type": "string" },
+      "score": { "type": ["number", "null"] },
+      "tier": { "type": "string" },
+      "total": { "type": "number" },
+      "severity": { "type": "string" },
+      "file": { "type": "string" },
+      "line": { "type": "number" },
+      "message": { "type": "string" },
+      "suggested": { "type": "string" }
+    }
+  },
+  "views": {
+    "overview": {
+      "title": "Overview",
+      "transformation": {
+        "fields": ["type", "repositoryUrl", "score", "tier", "total", "severity", "file", "line", "message", "suggested"]
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "type": { "label": "Type", "format": "text" },
+          "repositoryUrl": { "label": "Repository", "format": "text" },
+          "score": { "label": "Health", "format": "number" },
+          "tier": { "label": "Tier", "format": "text" },
+          "total": { "label": "Findings", "format": "number" },
+          "severity": { "label": "Severity", "format": "text" },
+          "file": { "label": "File", "format": "text" },
+          "line": { "label": "Line", "format": "number" },
+          "message": { "label": "Message", "format": "text" },
+          "suggested": { "label": "Suggested fix", "format": "text" }
+        }
+      }
+    }
+  }
+}
