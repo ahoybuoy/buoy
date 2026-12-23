@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Property-based tests for token comparison, token parsing, color confidence scoring, and drift aggregation in `@buoy-design/core`
+- DESIGN.md lookup now falls back to `docs/DESIGN.md` when root `DESIGN.md` is absent; root `DESIGN.md` still wins when both exist
+
+### Fixed
+- Scans no longer ignore a design spec stored at `docs/DESIGN.md`
 
 ### Fixed
 - `compareTokens` now matches tokens by identity first so self-comparison stays reflexive when several tokens share a name

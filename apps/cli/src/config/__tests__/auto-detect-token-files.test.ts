@@ -26,4 +26,16 @@ describe("zero-config token file discovery", () => {
     });
     expect(await findTokenFiles(root)).toEqual([`${web}/css/tokens.css`]);
   });
+
+  it("discovers docs/DESIGN.md as a token source", async () => {
+    const root = project({
+      "docs/DESIGN.md": "---\nname: Docs\ncolors:\n  primary: \"#1a1c1e\"\n---\n",
+      "src/tokens.css": ":root {\n  --color-primary: #7c3aed;\n  --color-surface: #ffffff;\n  --color-text: #111111;\n}\n",
+    });
+    const files = await findTokenFiles(root);
+    expect(files).toContain("docs/DESIGN.md");
+    expect(files.indexOf("docs/DESIGN.md")).toBeLessThan(
+      files.indexOf("src/tokens.css"),
+    );
+  });
 });
