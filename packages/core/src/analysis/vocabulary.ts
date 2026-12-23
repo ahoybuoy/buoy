@@ -169,7 +169,8 @@ export function parseVocabularyAnnotation(
   if (arrow === -1) return null;
   const current = annotation.slice(0, arrow).trim();
   let token = annotation.slice(arrow + 1).trim();
-  token = token.replace(/\s+\([^)]*\)\s*$/, "").trim();
+  // Only the notes Buoy itself appends: a token name may end in parentheses.
+  token = token.replace(/\s+\((?:\d+(?:\.\d+)?%|same size;)[^)]*\)\s*$/, "").trim();
   if (!current || !token) return null;
   return { current, token };
 }
@@ -240,6 +241,8 @@ export function inferVocabularyKind(input: {
   const message = (input.message ?? "").replace(/Component\s+"[^"]+"/gi, "");
   if (/hardcoded color|\bcolors?\b|#(?:[0-9a-f]{3,8})\b|(?:rgba?|hsla?)\(/i.test(message))
     return "color";
+  if (/font size|type size/i.test(message) && !/\bspacing\b|\bpadding\b|\bmargin\b/i.test(message))
+    return "type";
   if (/size value|font size|type size|\bspacing\b|\bpadding\b|\bmargin\b/i.test(message))
     return "spacing";
   if (/\bradius\b/i.test(message)) return "radius";
@@ -304,6 +307,9 @@ export function propertyVocabularyKind(property: string): string | undefined {
   if (/font-weight/.test(p)) return "font-weight";
   if (/line-height/.test(p)) return "line-height";
   if (/letter-spacing/.test(p)) return "letter-spacing";
+  // Lengths whose names also contain a color word, so before the color rule.
+  if (/^stroke-width$/.test(p)) return "border";
+  if (/^(background-(size|position)|outline-offset)/.test(p)) return "spacing";
   if (/colou?r|background|fill|stroke/.test(p)) return "color";
   if (/^border(-(top|right|bottom|left))?(-width)?$/.test(p)) return "border";
   if (/padding|margin|gap|width|height|inset|^(top|right|bottom|left)$|spacing/.test(p)) return "spacing";

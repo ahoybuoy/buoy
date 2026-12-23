@@ -8,6 +8,7 @@ import {
   formatVocabularyFixMarkdown,
   inferVocabularyKind,
   parseVocabularyAnnotation,
+  propertyVocabularyKind,
   vocabularyKind,
 } from "./vocabulary.js";
 
@@ -236,5 +237,47 @@ describe("vocabularyKindForAnnotation with component style keys", () => {
         "#abc → t",
       ),
     ).toBe("color");
+  });
+});
+
+// CodeRabbit on #46, 2026-12-23.
+describe("parseVocabularyAnnotation suffixes", () => {
+  it.each([
+    ["#ffffff → Blue (Primary)", "Blue (Primary)"],
+    ["#3b82f6 → --color-primary (92% match)", "--color-primary"],
+    // The Tailwind scanner adds this note (arbitrary-detector.ts).
+    ["text-[16px] → text-base (same size; text-base also sets a line height)", "text-base"],
+    ["#fff → var(--surface)", "var(--surface)"],
+  ])("%s names %s", (annotation, token) => {
+    expect(parseVocabularyAnnotation(annotation)?.token).toBe(token);
+  });
+});
+
+describe("inferVocabularyKind for font sizes", () => {
+  const kind = (message: string) => inferVocabularyKind({ type: "hardcoded-value", message });
+
+  it("calls a font size a type size", () => {
+    expect(kind("Hardcoded font size in a.css: 14px.")).toBe("type");
+  });
+
+  it("stays on spacing when the message names both, or only a size value", () => {
+    expect(kind("Hardcoded spacing / font size in a.css: 16px, 14px.")).toBe("spacing");
+    expect(kind('Component "Card" has 1 hardcoded size value: 17px')).toBe("spacing");
+  });
+});
+
+describe("propertyVocabularyKind for lengths with a color word in the name", () => {
+  it.each([
+    ["strokeWidth", "border"],
+    ["stroke-width", "border"],
+    ["backgroundSize", "spacing"],
+    ["background-position", "spacing"],
+    ["outlineOffset", "spacing"],
+    ["stroke", "color"],
+    ["backgroundColor", "color"],
+    ["background-color", "color"],
+    ["background", "color"],
+  ])("%s is %s", (property, kind) => {
+    expect(propertyVocabularyKind(property)).toBe(kind);
   });
 });
