@@ -6,12 +6,12 @@
     "url": "https://github.com/ahoybuoy/buoy",
     "source": "github"
   },
-  "version": "0.8.27",
+  "version": "0.8.28",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@buoy-design/cli",
-      "version": "0.8.27",
+      "version": "0.8.28",
       "transport": {
         "type": "stdio"
       },

@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Drift feedback in MCP, hook, CLI, and PR comments now uses vocabulary-first phrasing and annotates both values (for example, `Harmonize this spacing to the scale: 17px → spacing.4`), so coding agents get a precise design decision to apply
 
+### Added
+- Property-based tests for token comparison, token parsing, color confidence scoring, and drift aggregation in `@buoy-design/core`
+
+### Fixed
+- `compareTokens` now matches tokens by identity first so self-comparison stays reflexive when several tokens share a name
+- `compareTokens` treats identical shadow, typography, and border values as equal when scoring drift
+- `parseTokenFile` no longer throws on `null` dimension values and keeps spacing values finite with valid units
+- `scoreColorConfidence` expands 3-digit token hex without treating alpha-bearing tokens as opaque exact matches
+
 ## [0.4.1] - 2026-08-01
 
 ### Fixed

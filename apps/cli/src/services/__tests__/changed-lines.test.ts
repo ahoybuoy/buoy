@@ -3,14 +3,14 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { addedLinesFromDiff, fileChangedLines, stagedChangedLines } from "../changed-lines.js";
+import { addedLinesFromDiff, branchChangedLines, fileChangedLines, stagedChangedLines } from "../changed-lines.js";
 import { IntentJudge } from "../intent-judge.js";
 import { runHook } from "../../mcp/hook.js";
 
 function repo(): { dir: string; git: (...args: string[]) => void } {
   const dir = mkdtempSync(join(tmpdir(), "buoy-changed-"));
   const git = (...args: string[]) => { execFileSync("git", args, { cwd: dir, stdio: "ignore" }); };
-  git("init", "-q");
+  git("init", "-q", "-b", "main");
   git("config", "user.email", "t@example.com");
   git("config", "user.name", "t");
   return { dir, git };
@@ -33,6 +33,16 @@ describe("addedLinesFromDiff", () => {
     expect([...addedLinesFromDiff(diff).get("src/a.css")!]).toEqual([3, 11, 12]);
     expect(addedLinesFromDiff(diff).has("old.css")).toBe(false);
   });
+
+  it("decodes paths git quotes: non-ASCII bytes, quotes and backslashes", () => {
+    const diff = [
+      '+++ "b/src/caf\\303\\251.css"',
+      "@@ -1 +1 @@",
+      '+++ "b/a\\"b\\\\c\\t.css"',
+      "@@ -2 +2 @@",
+    ].join("\n");
+    expect([...addedLinesFromDiff(diff).keys()]).toEqual(["src/café.css", 'a"b\\c\t.css']);
+  });
 });
 
 describe("changed lines in a real repository", () => {
@@ -47,6 +57,125 @@ describe("changed lines in a real repository", () => {
     expect([...stagedChangedLines(dir)!.get("a.css")!]).toEqual([3]);
     writeFileSync(join(dir, "new.css"), ".n { color: #222222; }\n");
     expect(fileChangedLines(dir, "new.css")).toBeNull(); // untracked: every line is new
+  });
+
+  it("finds changes in a file with a non-ASCII name", () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, "café.css"), ".a {\n  color: #111111;\n}\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    git("checkout", "-q", "-b", "feature");
+    writeFileSync(join(dir, "café.css"), ".a {\n  color: #111111;\n  margin: 13px;\n}\n");
+    expect([...fileChangedLines(dir, "café.css")!]).toEqual([3]);
+    git("add", ".");
+    expect([...stagedChangedLines(dir)!.get("café.css")!]).toEqual([3]);
+    git("commit", "-q", "-m", "edit");
+    expect([...branchChangedLines(dir)!.get("café.css")!]).toEqual([3]);
+  });
+
+  it("collects staged, unstaged, and untracked lines, and commits since the base branch", () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n}\n");
+    writeFileSync(join(dir, "kept.css"), ".k { color: #000000; }\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n  margin: 13px;\n}\n");
+    writeFileSync(join(dir, "b.css"), ".b {\n  color: #222222;\n}\n");
+    git("add", "b.css");
+    writeFileSync(join(dir, "c.css"), ".c { color: #333333; }\n");
+    const dirty = branchChangedLines(dir);
+    expect(dirty).not.toBeNull();
+    expect([...dirty!.get("a.css")!]).toEqual([3]);
+    expect(dirty!.get("b.css")!.size).toBeGreaterThan(0);
+    expect(dirty!.get("c.css")).toBeNull();
+    expect(dirty!.has("kept.css")).toBe(false);
+
+    git("checkout", "-q", "-b", "feature");
+    git("add", "a.css");
+    git("commit", "-q", "-m", "margin");
+    const committed = branchChangedLines(dir);
+    expect([...committed!.get("a.css")!]).toEqual([3]);
+    expect(committed!.has("kept.css")).toBe(false);
+    expect(committed!.has("c.css")).toBe(true);
+  });
+
+  it("returns null outside a git repository", () => {
+    expect(branchChangedLines(mkdtempSync(join(tmpdir(), "buoy-not-git-")))).toBeNull();
+  });
+
+  it("keeps committed branch drift when the upstream is the feature branch itself", () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n}\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    git("checkout", "-q", "-b", "feature");
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n  margin: 13px;\n}\n");
+    git("add", "a.css");
+    git("commit", "-q", "-m", "margin");
+    git("update-ref", "refs/remotes/origin/feature", "HEAD");
+    git("update-ref", "refs/remotes/origin/main", "main");
+    git("config", "branch.feature.remote", "origin");
+    git("config", "branch.feature.merge", "refs/heads/feature");
+    const changed = branchChangedLines(dir);
+    expect([...changed!.get("a.css")!]).toEqual([3]);
+  });
+
+  it("includes staged files before the first commit", () => {
+    const dir = mkdtempSync(join(tmpdir(), "buoy-unborn-"));
+    const git = (...args: string[]) => { execFileSync("git", args, { cwd: dir, stdio: "ignore" }); };
+    git("init", "-q", "-b", "main");
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n}\n");
+    git("add", "a.css");
+    const changed = branchChangedLines(dir);
+    expect(changed!.get("a.css")!.size).toBeGreaterThan(0);
+  });
+
+  it("includes unstaged lines added to a staged file before the first commit", () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n}\n");
+    git("add", "a.css");
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n  margin: 13px;\n}\n");
+    expect([...branchChangedLines(dir)!.get("a.css")!]).toEqual([1, 2, 3, 4]);
+  });
+
+  it("uses an upstream that only ends in the branch's own name", () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n}\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    git("remote", "add", "origin", "https://example.com/r.git");
+    git("update-ref", "refs/remotes/origin/releases/feature", "HEAD");
+    git("checkout", "-q", "-b", "feature");
+    git("branch", "-q", "-D", "main");
+    git("config", "branch.feature.remote", "origin");
+    git("config", "branch.feature.merge", "refs/heads/releases/feature");
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n  margin: 13px;\n}\n");
+    git("commit", "-q", "-a", "-m", "margin");
+    expect([...branchChangedLines(dir)!.get("a.css")!]).toEqual([3]);
+  });
+
+  it("ignores default-branch commits when local main is behind origin/main", () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n}\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    git("checkout", "-q", "-b", "feature");
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n  margin: 13px;\n}\n");
+    git("commit", "-q", "-a", "-m", "someone else's change on main");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    expect(branchChangedLines(dir)!.size).toBe(0);
+  });
+
+  it("does not treat index-only line numbers as working-tree lines", () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n}\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    writeFileSync(join(dir, "a.css"), "/* note */\n.a {\n  color: #111111;\n}\n");
+    git("add", "a.css");
+    git("restore", "--source=HEAD", "--worktree", "--", "a.css");
+    const changed = branchChangedLines(dir);
+    expect(changed!.has("a.css")).toBe(false);
   });
 
   it("judge scope skips values outside the changed lines without noting them", () => {

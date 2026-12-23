@@ -1,7 +1,7 @@
 // Token comparison - compares design tokens from different sources
 // Supports cascading matching: exact name → value match → fuzzy match
 
-import type { DesignToken, TokenValue } from '../models/token.js';
+import { tokensMatch, type DesignToken, type TokenValue } from '../models/token.js';
 
 export type MatchType = 'exact' | 'value' | 'fuzzy';
 
@@ -42,14 +42,21 @@ export function compareTokens(
   const matchedCodeTokenIds = new Set<string>();
   const matchedDesignTokenIds = new Set<string>();
 
-  // Build lookup maps for code tokens
-  const codeByName = new Map<string, DesignToken>();
-  const codeByNormalizedName = new Map<string, DesignToken>();
+  // Build lookup maps for code tokens. Names are not unique, so keep every
+  // candidate and prefer an identity (same ID) match when one is available.
+  const codeById = new Map<string, DesignToken>();
+  const codeByName = new Map<string, DesignToken[]>();
   const codeByValueKey = new Map<string, DesignToken[]>();
 
   for (const token of codeTokens) {
-    codeByName.set(token.name, token);
-    codeByNormalizedName.set(normalizeName(token.name), token);
+    codeById.set(token.id, token);
+
+    const named = codeByName.get(token.name);
+    if (named) {
+      named.push(token);
+    } else {
+      codeByName.set(token.name, [token]);
+    }
 
     const valueKey = getValueKey(token.value);
     if (!codeByValueKey.has(valueKey)) {
@@ -58,18 +65,57 @@ export function compareTokens(
     codeByValueKey.get(valueKey)!.push(token);
   }
 
-  // Pass 1: Exact name matches
+  const takeUnmatched = (
+    candidates: DesignToken[] | undefined,
+    preferredId?: string,
+  ): DesignToken | undefined => {
+    if (!candidates || candidates.length === 0) return undefined;
+    if (preferredId) {
+      const identity = candidates.find(
+        (token) => token.id === preferredId && !matchedCodeTokenIds.has(token.id),
+      );
+      if (identity) return identity;
+    }
+    return candidates.find((token) => !matchedCodeTokenIds.has(token.id));
+  };
+
+  const recordMatch = (
+    designToken: DesignToken,
+    codeToken: DesignToken,
+    matchType: MatchType,
+    valueDrift: boolean,
+  ): void => {
+    matches.push({ designToken, codeToken, matchType, valueDrift });
+    matchedCodeTokenIds.add(codeToken.id);
+    matchedDesignTokenIds.add(designToken.id);
+  };
+
+  // Pass 0: Identity matches so a list compared with itself is reflexive
+  // even when several tokens share a name.
   for (const designToken of designTokens) {
-    const codeToken = codeByName.get(designToken.name);
+    const codeToken = codeById.get(designToken.id);
     if (codeToken && !matchedCodeTokenIds.has(codeToken.id)) {
-      matches.push({
+      recordMatch(
         designToken,
         codeToken,
-        matchType: 'exact',
-        valueDrift: !valuesEqual(designToken.value, codeToken.value),
-      });
-      matchedCodeTokenIds.add(codeToken.id);
-      matchedDesignTokenIds.add(designToken.id);
+        designToken.name === codeToken.name ? 'exact' : 'fuzzy',
+        !tokensMatch(designToken.value, codeToken.value),
+      );
+    }
+  }
+
+  // Pass 1: Exact name matches
+  for (const designToken of designTokens) {
+    if (matchedDesignTokenIds.has(designToken.id)) continue;
+
+    const codeToken = takeUnmatched(codeByName.get(designToken.name), designToken.id);
+    if (codeToken) {
+      recordMatch(
+        designToken,
+        codeToken,
+        'exact',
+        !tokensMatch(designToken.value, codeToken.value),
+      );
     }
   }
 
@@ -110,7 +156,7 @@ export function compareTokens(
           designToken,
           codeToken,
           matchType: 'fuzzy',
-          valueDrift: !valuesEqual(designToken.value, codeToken.value),
+          valueDrift: !tokensMatch(designToken.value, codeToken.value),
         });
         matchedCodeTokenIds.add(codeToken.id);
         matchedDesignTokenIds.add(designToken.id);
@@ -170,25 +216,4 @@ function getValueKey(value: TokenValue): string {
     return `raw:${value.value}`;
   }
   return `unknown:${JSON.stringify(value)}`;
-}
-
-/**
- * Check if two token values are equal
- */
-function valuesEqual(a: TokenValue, b: TokenValue): boolean {
-  if (a.type !== b.type) return false;
-
-  if (a.type === 'color' && b.type === 'color') {
-    return a.hex.toLowerCase() === b.hex.toLowerCase();
-  }
-
-  if (a.type === 'spacing' && b.type === 'spacing') {
-    return a.value === b.value && a.unit === b.unit;
-  }
-
-  if (a.type === 'raw' && b.type === 'raw') {
-    return a.value === b.value;
-  }
-
-  return false;
 }

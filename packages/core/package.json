@@ -1,6 +1,6 @@
 {
   "name": "@buoy-design/core",
-  "version": "0.8.27",
+  "version": "0.8.28",
   "description": "Core domain models and analysis for Buoy design drift detection",
   "type": "module",
   "license": "MIT",
@@ -61,6 +61,7 @@
     "zod": "^3.24.1"
   },
   "devDependencies": {
+    "fast-check": "^4.11.1",
     "typescript": "^5.7.2"
   }
 }

@@ -6,13 +6,30 @@
 import { execFileSync } from "node:child_process";
 import { isAbsolute, relative } from "node:path";
 
+const ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
+
+/**
+ * Git wraps a path in quotes when it holds non-ASCII bytes, quotes, backslashes
+ * or control characters, e.g. "b/caf\303\251.css". Octal escapes are UTF-8 bytes.
+ */
+function unquoteGitPath(path: string): string {
+  if (path.length < 2 || !path.startsWith('"') || !path.endsWith('"')) return path;
+  const parts: Buffer[] = [];
+  for (const [token, octal, escape] of path.slice(1, -1).matchAll(/\\([0-3][0-7]{2})|\\(.)|[^\\]+/g)) {
+    if (octal) parts.push(Buffer.from([parseInt(octal, 8)]));
+    else if (escape && escape in ESCAPES) parts.push(Buffer.from([ESCAPES[escape]!]));
+    else parts.push(Buffer.from(token));
+  }
+  return Buffer.concat(parts).toString("utf8");
+}
+
 /** Lines added or modified per file (new-side line numbers), from `git diff -U0` output. */
 export function addedLinesFromDiff(diff: string): Map<string, Set<number>> {
   const result = new Map<string, Set<number>>();
   let current: Set<number> | null = null;
   for (const line of diff.split("\n")) {
     if (line.startsWith("+++ ")) {
-      const path = line.slice(4).trim();
+      const path = unquoteGitPath(line.slice(4).trim());
       if (path === "/dev/null") { current = null; continue; }
       const rel = path.replace(/^b\//, "");
       current = result.get(rel) ?? new Set<number>();
@@ -54,4 +71,72 @@ export function fileChangedLines(projectRoot: string, file: string): Set<number>
   const diff = git(projectRoot, ["diff", "HEAD", "-U0", "--no-color", "--no-ext-diff", "--relative", "--", rel]);
   if (diff === null) return null;
   return addedLinesFromDiff(diff).get(rel) ?? new Set<number>();
+}
+
+function repoPath(file: string): string {
+  return file.replaceAll("\\", "/").replace(/^\.\//, "");
+}
+
+/**
+ * Commit the branch diverged from. Default-branch refs come before the
+ * branch's own upstream: after `git push -u`, @{upstream} is origin/feature
+ * and its merge-base with HEAD is HEAD, which would hide every commit on the branch.
+ */
+function branchPoint(projectRoot: string): string | null {
+  if (git(projectRoot, ["rev-parse", "--verify", "-q", "HEAD"]) === null) return null;
+  const current = git(projectRoot, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim();
+  const upstream = git(projectRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])?.trim();
+  // The configured name is exact: origin/releases/feature is not the upstream copy of `feature`.
+  const upstreamBranch = git(projectRoot, ["config", "--get", `branch.${current}.merge`])?.trim();
+  const ownUpstream = upstreamBranch === `refs/heads/${current}`;
+  const bases = ["origin/HEAD", "origin/main", "origin/master", "main", "master"].filter((base) => base !== current);
+  if (upstream && !ownUpstream) bases.push(upstream);
+  for (const base of bases) {
+    // A merge-base equal to HEAD is a real answer: the branch has no commits of its own.
+    // Trying the next ref could pick a stale local main and report other people's drift.
+    const mergeBase = git(projectRoot, ["merge-base", "HEAD", base])?.trim();
+    if (mergeBase) return mergeBase;
+  }
+  return "HEAD";
+}
+
+function addDiff(changed: Map<string, Set<number> | null>, diff: string | null): void {
+  if (!diff) return;
+  for (const [file, lines] of addedLinesFromDiff(diff)) {
+    const key = repoPath(file);
+    const existing = changed.get(key);
+    if (existing === null) continue;
+    if (!existing) {
+      changed.set(key, new Set(lines));
+      continue;
+    }
+    for (const line of lines) existing.add(line);
+  }
+}
+
+/**
+ * Lines changed on this branch: commits since the base, plus staged, unstaged,
+ * and untracked files. A null set means an untracked file (every line is new).
+ * Null means this directory is not a git repository.
+ */
+export function branchChangedLines(projectRoot: string): Map<string, Set<number> | null> | null {
+  if (git(projectRoot, ["rev-parse", "--is-inside-work-tree"]) === null) return null;
+  const changed = new Map<string, Set<number> | null>();
+  // Before the first commit there is no base, so compare with git's empty tree.
+  const base = branchPoint(projectRoot) ?? git(projectRoot, ["hash-object", "-t", "tree", "--stdin"])?.trim();
+  if (base) {
+    // Working tree against the base, so line numbers match the files the hook reads.
+    // A staged edit that is still in the worktree is included. Index-only coordinates are not:
+    // the hook scans the worktree, not the index.
+    addDiff(changed, git(projectRoot, ["diff", base, "-U0", "--no-color", "--no-ext-diff", "--relative"]));
+  }
+  const untracked = git(projectRoot, ["ls-files", "--others", "--exclude-standard", "-z"]);
+  if (untracked) {
+    for (const file of untracked.split("\0")) {
+      if (!file) continue;
+      const key = repoPath(file);
+      if (!changed.has(key)) changed.set(key, null);
+    }
+  }
+  return changed;
 }
