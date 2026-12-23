@@ -4,7 +4,13 @@ import { lintDesignMd } from "./lint.js";
 import { diffDesignMd } from "./diff.js";
 import { exportDesignMd } from "./export.js";
 import { discoverAndGenerate } from "./init.js";
-import { resolveDesignMdInput } from "../../designmd/resolve.js";
+import { requireDesignMdInput } from "../../designmd/resolve.js";
+
+function failCli(err: unknown): never {
+  const message = err instanceof Error ? err.message : String(err);
+  process.stderr.write(`${message}\n`);
+  process.exit(1);
+}
 
 export function createDesignMdCommand(): Command {
   const cmd = new Command("designmd")
@@ -17,23 +23,28 @@ export function createDesignMdCommand(): Command {
       "Validate a DESIGN.md file (default: DESIGN.md, then docs/DESIGN.md; use '-' for stdin)",
     )
     .action((file?: string) => {
-      const { exitCode, json } = lintDesignMd({
-        file: resolveDesignMdInput(file),
-      });
-      process.stdout.write(JSON.stringify(json, null, 2) + "\n");
-      process.exit(exitCode);
+      try {
+        const { exitCode, json } = lintDesignMd({
+          file: requireDesignMdInput(file),
+        });
+        process.stdout.write(JSON.stringify(json, null, 2) + "\n");
+        process.exit(exitCode);
+      } catch (err) {
+        failCli(err);
+      }
     });
 
   cmd
     .command("diff <before> <after>")
     .description("Compare two DESIGN.md files for token regressions")
     .action((before: string, after: string) => {
-      const { exitCode, json } = diffDesignMd({
-        before: resolveDesignMdInput(before),
-        after: resolveDesignMdInput(after),
-      });
-      process.stdout.write(JSON.stringify(json, null, 2) + "\n");
-      process.exit(exitCode);
+      try {
+        const { exitCode, json } = diffDesignMd({ before, after });
+        process.stdout.write(JSON.stringify(json, null, 2) + "\n");
+        process.exit(exitCode);
+      } catch (err) {
+        failCli(err);
+      }
     });
 
   cmd
@@ -47,12 +58,16 @@ export function createDesignMdCommand(): Command {
         process.stderr.write(`Unknown format: ${opts.format}\n`);
         process.exit(1);
       }
-      const { exitCode, stdout } = exportDesignMd({
-        file: resolveDesignMdInput(file),
-        format: opts.format,
-      });
-      process.stdout.write(stdout + "\n");
-      process.exit(exitCode);
+      try {
+        const { exitCode, stdout } = exportDesignMd({
+          file: requireDesignMdInput(file),
+          format: opts.format,
+        });
+        process.stdout.write(stdout + "\n");
+        process.exit(exitCode);
+      } catch (err) {
+        failCli(err);
+      }
     });
 
   cmd

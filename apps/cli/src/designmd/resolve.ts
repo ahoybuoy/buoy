@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 /**
  * Canonical DESIGN.md locations, highest priority first.
@@ -68,4 +68,26 @@ export function resolveDesignMdInput(
   }
 
   return resolveDesignMd(cwd)?.absolutePath ?? requested;
+}
+
+/**
+ * Resolve a CLI input and fail with a concise diagnostic when the file is
+ * missing. Omitted paths check both DESIGN.md and docs/DESIGN.md.
+ */
+export function requireDesignMdInput(
+  file: string | undefined,
+  cwd: string = process.cwd(),
+): string {
+  if (file === "-") return file;
+
+  const resolved = resolveDesignMdInput(file, cwd);
+  const absolute = isAbsolute(resolved) ? resolved : join(cwd, resolved);
+  if (existsSync(absolute)) return resolved;
+
+  if (!file) {
+    throw new Error(
+      "No DESIGN.md found. Looked for DESIGN.md and docs/DESIGN.md.",
+    );
+  }
+  throw new Error(`File not found: ${file}`);
 }

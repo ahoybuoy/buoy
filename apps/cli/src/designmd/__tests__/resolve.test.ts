@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   defaultDesignMdWritePath,
+  requireDesignMdInput,
   resolveDesignMd,
   resolveDesignMdInput,
 } from "../resolve.js";
@@ -106,5 +107,28 @@ describe("resolveDesignMdInput", () => {
     });
     writeFileSync(join(root, "DESIGN.md"), "root");
     expect(resolveDesignMdInput("DESIGN.md", root)).toBe("DESIGN.md");
+  });
+});
+
+describe("requireDesignMdInput", () => {
+  it("names both candidate paths when the default spec is missing", () => {
+    const root = project();
+    expect(() => requireDesignMdInput(undefined, root)).toThrow(
+      "No DESIGN.md found. Looked for DESIGN.md and docs/DESIGN.md.",
+    );
+  });
+
+  it("reports the explicit path when that file is missing", () => {
+    const root = project({ "docs/DESIGN.md": "docs" });
+    expect(() => requireDesignMdInput("specs/THEME.md", root)).toThrow(
+      "File not found: specs/THEME.md",
+    );
+  });
+
+  it("returns docs/DESIGN.md when the default spec lives there", () => {
+    const root = project({ "docs/DESIGN.md": "docs" });
+    expect(requireDesignMdInput(undefined, root)).toBe(
+      join(root, "docs", "DESIGN.md"),
+    );
   });
 });
