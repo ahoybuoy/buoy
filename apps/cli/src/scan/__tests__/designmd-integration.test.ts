@@ -129,6 +129,61 @@ const minimalConfig: BuoyConfig = {
   output: { format: "table", colors: true },
 } as BuoyConfig;
 
+const VALID_DESIGN_MD = `---
+name: Test
+colors:
+  primary: "#1a1c1e"
+spacing:
+  md: 16px
+rounded:
+  md: 8px
+---
+
+## Overview
+
+Fixture.
+`;
+
+const DOCS_DESIGN_MD = `---
+name: Docs
+colors:
+  primary: "#abcdef"
+spacing:
+  lg: 24px
+rounded:
+  lg: 12px
+---
+
+## Overview
+
+Docs fixture.
+`;
+
+const BROKEN_DESIGN_MD = `---
+colors:
+  primary: not-a-hex
+---
+`;
+
+function makeProject(files: Record<string, string> = {}): string {
+  const root = mkdtempSync(join(tmpdir(), "buoy-designmd-case-"));
+  mkdirSync(join(root, "src"), { recursive: true });
+  writeFileSync(
+    join(root, "src", "tokens.css"),
+    `:root {\n  --color-from-css: #aaaaaa;\n}\n`,
+  );
+  for (const [path, content] of Object.entries(files)) {
+    const abs = join(root, path);
+    mkdirSync(join(abs, ".."), { recursive: true });
+    writeFileSync(abs, content);
+  }
+  return root;
+}
+
+function appliedFlag(result: { tokens: unknown[] }): boolean | undefined {
+  return (result as typeof result & { designMdApplied?: boolean }).designMdApplied;
+}
+
 describe("DESIGN.md scanner integration", () => {
   it("replaces CSS-discovered tokens with DESIGN.md tokens when both exist", async () => {
     const orchestrator = new ScanOrchestrator(minimalConfig, dir);
@@ -193,6 +248,150 @@ describe("DESIGN.md scanner integration", () => {
       ).toBe(false);
     } finally {
       rmSync(noDesignDir, { recursive: true, force: true });
+    }
+  });
+
+  it("applies root DESIGN.md tokens and records DESIGN.md as the source", async () => {
+    const root = makeProject({ "DESIGN.md": VALID_DESIGN_MD });
+    try {
+      const result = await new ScanOrchestrator(minimalConfig, root).scan({
+        sources: ["tokens"],
+      });
+      const primary = result.tokens.find(
+        (t) => t.name === "primary" && t.category === "color",
+      );
+      expect(primary?.source).toEqual({ type: "css", path: "DESIGN.md" });
+      expect(appliedFlag(result)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("applies docs/DESIGN.md when root DESIGN.md is absent", async () => {
+    const root = makeProject({ "docs/DESIGN.md": DOCS_DESIGN_MD });
+    try {
+      const result = await new ScanOrchestrator(minimalConfig, root).scan({
+        sources: ["tokens"],
+      });
+
+      expect(
+        result.tokens.some(
+          (t) => t.name === "primary" && t.category === "color",
+        ),
+      ).toBe(true);
+      expect(
+        result.tokens.some((t) => t.name === "lg" && t.category === "spacing"),
+      ).toBe(true);
+      expect(
+        result.tokens.some((t) => t.name === "color-from-css"),
+      ).toBe(false);
+      expect(
+        result.tokens.some(
+          (t) => t.name === "font-body" && t.category === "typography",
+        ),
+      ).toBe(true);
+
+      const primary = result.tokens.find(
+        (t) => t.name === "primary" && t.category === "color",
+      );
+      expect(primary?.source).toEqual({ type: "css", path: "docs/DESIGN.md" });
+      expect(appliedFlag(result)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lets root DESIGN.md take precedence when docs/DESIGN.md also exists", async () => {
+    const root = makeProject({
+      "DESIGN.md": VALID_DESIGN_MD,
+      "docs/DESIGN.md": DOCS_DESIGN_MD,
+    });
+    try {
+      const result = await new ScanOrchestrator(minimalConfig, root).scan({
+        sources: ["tokens"],
+      });
+
+      expect(
+        result.tokens.some(
+          (t) => t.name === "primary" && t.category === "color",
+        ),
+      ).toBe(true);
+      expect(
+        result.tokens.some((t) => t.name === "md" && t.category === "spacing"),
+      ).toBe(true);
+      // Docs-only token names must not leak in when root DESIGN.md wins.
+      expect(
+        result.tokens.some((t) => t.name === "lg" && t.category === "spacing"),
+      ).toBe(false);
+
+      const primary = result.tokens.find(
+        (t) => t.name === "primary" && t.category === "color",
+      );
+      expect(primary?.source).toEqual({ type: "css", path: "DESIGN.md" });
+      expect(appliedFlag(result)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("no-ops when docs/DESIGN.md has parse errors", async () => {
+    const root = makeProject({ "docs/DESIGN.md": BROKEN_DESIGN_MD });
+    try {
+      const result = await new ScanOrchestrator(minimalConfig, root).scan({
+        sources: ["tokens"],
+      });
+
+      expect(
+        result.tokens.some((t) => t.name === "color-from-css"),
+      ).toBe(true);
+      expect(
+        result.tokens.some((t) => t.name === "primary"),
+      ).toBe(false);
+      expect(appliedFlag(result)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("no-ops when docs/DESIGN.md is unreadable", async () => {
+    const root = makeProject();
+    mkdirSync(join(root, "docs", "DESIGN.md"), { recursive: true });
+    try {
+      const result = await new ScanOrchestrator(minimalConfig, root).scan({
+        sources: ["tokens"],
+      });
+
+      expect(
+        result.tokens.some((t) => t.name === "color-from-css"),
+      ).toBe(true);
+      expect(
+        result.tokens.some((t) => t.name === "primary"),
+      ).toBe(false);
+      expect(appliedFlag(result)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not fall back to docs/DESIGN.md when root DESIGN.md has parse errors", async () => {
+    const root = makeProject({
+      "DESIGN.md": BROKEN_DESIGN_MD,
+      "docs/DESIGN.md": DOCS_DESIGN_MD,
+    });
+    try {
+      const result = await new ScanOrchestrator(minimalConfig, root).scan({
+        sources: ["tokens"],
+      });
+
+      expect(
+        result.tokens.some((t) => t.name === "color-from-css"),
+      ).toBe(true);
+      expect(
+        result.tokens.some((t) => t.name === "lg" && t.category === "spacing"),
+      ).toBe(false);
+      expect(appliedFlag(result)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

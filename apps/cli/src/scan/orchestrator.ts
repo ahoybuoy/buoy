@@ -1,10 +1,10 @@
 // apps/cli/src/scan/orchestrator.ts
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import type { Component, DesignToken } from "@buoy-design/core";
 import { parseDesignMd, designMdToTokens } from "@buoy-design/core";
 import type { ScanCache } from "@buoy-design/scanners";
 import type { BuoyConfig, SourcesConfig } from "../config/schema.js";
+import { resolveDesignMd } from "../designmd/resolve.js";
 import { withCssVariableAliases } from "./token-aliases.js";
 import { assessTokenReach, tokenPaths, type UnloadedTokenFile } from "./token-reach.js";
 import { minimatch } from "minimatch";
@@ -363,11 +363,11 @@ export class ScanOrchestrator {
       result.cacheStats = { hits: totalCacheHits, misses: totalCacheMisses };
     }
 
-    // DESIGN.md precedence: when a DESIGN.md exists at the project root, its
-    // tokens replace the auto-discovered ones for owned categories
-    // (color/spacing/other). Other categories (typography, shadow, etc.) are
-    // untouched. If DESIGN.md is absent or fails to parse cleanly, behavior
-    // is unchanged.
+    // DESIGN.md precedence: when a DESIGN.md exists at the project root, or
+    // docs/DESIGN.md when the root file is absent, its tokens replace the
+    // auto-discovered ones for owned categories (color/spacing/other). Other
+    // categories (typography, shadow, etc.) are untouched. If DESIGN.md is
+    // absent or fails to parse cleanly, behavior is unchanged.
     //
     // This step runs unconditionally — regardless of which `sources` were
     // explicitly requested. DESIGN.md represents design intent, and drift
@@ -424,25 +424,36 @@ export class ScanOrchestrator {
   }
 
   /**
-   * If a DESIGN.md exists at the project root, parse it and replace tokens
-   * of categories owned by DESIGN.md (color, spacing, other) with the
-   * projection. Returns the original tokens unchanged when no DESIGN.md is
-   * present or it parses with errors.
+   * If a DESIGN.md exists at the project root, or docs/DESIGN.md when the
+   * root file is absent, parse it and replace tokens of categories owned by
+   * DESIGN.md (color, spacing, other) with the projection. Returns the
+   * original tokens unchanged when no DESIGN.md is present, it is unreadable,
+   * or it parses with errors.
    */
   private async applyDesignMdPrecedence(
     tokens: DesignToken[],
   ): Promise<{ tokens: DesignToken[]; applied: boolean }> {
-    const designMdPath = join(this.projectRoot, "DESIGN.md");
-    if (!existsSync(designMdPath)) return { tokens, applied: false };
+    const resolved = resolveDesignMd(this.projectRoot);
+    if (!resolved) return { tokens, applied: false };
 
-    const source = readFileSync(designMdPath, "utf8");
+    let source: string;
+    try {
+      source = readFileSync(resolved.absolutePath, "utf8");
+    } catch {
+      // Unreadable DESIGN.md (permissions, directory, etc.) must not crash scans.
+      return { tokens, applied: false };
+    }
+
     const parsed = parseDesignMd(source);
 
     // If parse produced errors, skip the precedence step (don't break scans
     // on a broken DESIGN.md).
     if (parsed.summary.errors > 0) return { tokens, applied: false };
 
-    const designMdTokens = designMdToTokens(parsed.designSystem);
+    const designMdTokens = designMdToTokens(
+      parsed.designSystem,
+      resolved.relativePath,
+    );
     if (designMdTokens.length === 0) return { tokens, applied: false };
 
     const ownedCategories = new Set<DesignToken["category"]>([
