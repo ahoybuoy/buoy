@@ -1,6 +1,6 @@
 // packages/core/src/analysis/token-suggestions.test.ts
 import { describe, it, expect, beforeEach } from "vitest";
-import { TokenSuggestionService, tokenSuggestionKey, propertySizeFamily } from "./token-suggestions.js";
+import { TokenSuggestionService, tokenSuggestionKey, propertySizeFamily, propertyColorRole, tokenColorRole } from "./token-suggestions.js";
 import type { DesignToken } from "../models/index.js";
 
 /** Suggestions for a value on any property (the map is keyed per property). */
@@ -372,6 +372,113 @@ describe("TokenSuggestionService", () => {
       expect(propertySizeFamily("border-top-left-radius")).toBe("radius");
       expect(propertySizeFamily("maxWidth")).toBe("sizing");
       expect(propertySizeFamily("borderWidth")).toBe("other");
+    });
+  });
+
+  describe("property-aware color suggestions", () => {
+    const colorTok = (name: string, hex: string): DesignToken => ({
+      id: `token:${name}`,
+      name,
+      category: "color",
+      value: { type: "color", hex },
+      source: { type: "css", path: "tokens.css" },
+      metadata: {},
+      scannedAt: new Date(),
+    });
+
+    const sameHex = [
+      colorTok("--color-border", "#ffffff"),
+      colorTok("--color-bg", "#ffffff"),
+      colorTok("--color-text", "#ffffff"),
+      colorTok("--color-interactive", "#ffffff"),
+      colorTok("--color-white", "#ffffff"),
+    ];
+
+    it("classifies properties and tokens by semantic colour role", () => {
+      expect(propertyColorRole("background-color")).toBe("surface");
+      expect(propertyColorRole("backgroundColor")).toBe("surface");
+      expect(propertyColorRole("bg")).toBe("surface");
+      expect(propertyColorRole("color")).toBe("text");
+      expect(propertyColorRole("border-color")).toBe("border");
+      expect(propertyColorRole("borderColor")).toBe("border");
+      expect(propertyColorRole("hover")).toBe("interactive");
+      expect(propertyColorRole("focus")).toBe("interactive");
+      expect(propertyColorRole("hover:background-color")).toBe("interactive");
+      expect(propertyColorRole("boxShadow")).toBe("shadow");
+      expect(tokenColorRole(colorTok("--color-bg", "#fff"))).toBe("surface");
+      expect(tokenColorRole(colorTok("--color-surface", "#fff"))).toBe("surface");
+      expect(tokenColorRole(colorTok("--color-text", "#fff"))).toBe("text");
+      expect(tokenColorRole(colorTok("--color-border", "#fff"))).toBe("border");
+      expect(tokenColorRole(colorTok("--color-interactive", "#fff"))).toBe("interactive");
+      expect(tokenColorRole(colorTok("--color-hover", "#fff"))).toBe("interactive");
+      expect(tokenColorRole(colorTok("--color-white", "#fff"))).toBe("unknown");
+      expect(tokenColorRole(colorTok("--color-text-on-surface", "#fff"))).toBe("text");
+      expect(tokenColorRole(colorTok("--color-text-on-background", "#fff"))).toBe("text");
+    });
+
+    it("does not offer a deprecated token as a colour replacement", () => {
+      const s = service.generateTokenSuggestions(
+        [{ type: "color", value: "#ffffff", property: "background-color", location: "a.tsx:1" }],
+        [
+          { ...colorTok("--color-bg", "#ffffff"), metadata: { deprecated: true } },
+          colorTok("--color-white", "#ffffff"),
+        ],
+      );
+      expect(s.get(tokenSuggestionKey("background-color", "#ffffff"))![0]!.suggestedToken).toBe("--color-white");
+    });
+
+    it("prefers the surface token for background-color when several tokens share a hex", () => {
+      const s = service.generateTokenSuggestions(
+        [{ type: "color", value: "#ffffff", property: "background-color", location: "a.tsx:1" }],
+        sameHex,
+      );
+      expect(s.get(tokenSuggestionKey("background-color", "#ffffff"))![0]!.suggestedToken).toBe("--color-bg");
+    });
+
+    it("prefers the text token for color and never lets a surface token win", () => {
+      const s = service.generateTokenSuggestions(
+        [{ type: "color", value: "#ffffff", property: "color", location: "a.tsx:1" }],
+        sameHex,
+      );
+      const names = s.get(tokenSuggestionKey("color", "#ffffff"))!.map((x) => x.suggestedToken);
+      expect(names[0]).toBe("--color-text");
+      expect(names.indexOf("--color-text")).toBeLessThan(names.indexOf("--color-bg"));
+    });
+
+    it("prefers the border token for border-color", () => {
+      const s = service.generateTokenSuggestions(
+        [{ type: "color", value: "#ffffff", property: "border-color", location: "a.tsx:1" }],
+        sameHex,
+      );
+      expect(s.get(tokenSuggestionKey("border-color", "#ffffff"))![0]!.suggestedToken).toBe("--color-border");
+    });
+
+    it("prefers the interactive token for hover and focus states", () => {
+      const hover = service.generateTokenSuggestions(
+        [{ type: "color", value: "#ffffff", property: "hover", location: "a.tsx:1" }],
+        sameHex,
+      );
+      const focus = service.generateTokenSuggestions(
+        [{ type: "color", value: "#ffffff", property: "focus:border-color", location: "a.tsx:2" }],
+        sameHex,
+      );
+      expect(hover.get(tokenSuggestionKey("hover", "#ffffff"))![0]!.suggestedToken).toBe("--color-interactive");
+      expect(focus.get(tokenSuggestionKey("focus:border-color", "#ffffff"))![0]!.suggestedToken).toBe("--color-interactive");
+    });
+
+    it("ranks a matching-role token above a conflicting-role token of the same hex", () => {
+      const suggestions = service.findColorTokenSuggestions("#ffffff", sameHex, 5, { role: "surface" });
+      expect(suggestions[0]!.suggestedToken).toBe("--color-bg");
+      expect(suggestions.map((x) => x.suggestedToken).indexOf("--color-bg")).toBeLessThan(
+        suggestions.map((x) => x.suggestedToken).indexOf("--color-border"),
+      );
+    });
+
+    it("lets a neutral token rank above a conflicting-role token", () => {
+      const suggestions = service.findColorTokenSuggestions("#ffffff", sameHex, 5, { role: "text" });
+      const names = suggestions.map((x) => x.suggestedToken);
+      expect(names.indexOf("--color-white")).toBeLessThan(names.indexOf("--color-bg"));
+      expect(names.indexOf("--color-text")).toBeLessThan(names.indexOf("--color-white"));
     });
   });
 
