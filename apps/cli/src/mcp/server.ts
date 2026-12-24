@@ -137,15 +137,16 @@ export function createBuoyMcpServer(options: BuoyMcpOptions): McpServer {
     {
       title: "Find the token for a literal value",
       description:
-        "Before you write a literal CSS value (for example '#1a73e8', '16px', '0.5rem'), find the design token in this repository that already holds it, and write the token instead. An empty result means no token has that value; pick the nearest one from list_design_tokens rather than inventing a new value.",
+        "Before you write a literal CSS value (for example '#1a73e8', '16px', '0.5rem'), find the design token in this repository that already holds it, and write the token instead. Pass `property` (for example 'background-color', 'color', 'border-color') so same-value colour tokens are ranked by semantic role. An empty result means no token has that value; pick the nearest one from list_design_tokens rather than inventing a new value.",
       inputSchema: {
         value: z.string().describe("The literal value, e.g. '#ffffff' or '8px'"),
         category: z.string().optional().describe("Restrict to a category such as color or spacing"),
+        property: z.string().optional().describe("CSS property the value is used on, e.g. 'background-color', 'color', or 'border-color'"),
       },
     },
-    async ({ value, category }) => {
+    async ({ value, category, property }) => {
       const tokens = await getTokens();
-      const matches = findTokensByValue(tokens, value, category);
+      const matches = findTokensByValue(tokens, value, category, property);
       if (tokens.length === 0) {
         const inferred = await getInferred();
         const wanted = normalizeLiteral(value);
@@ -161,7 +162,12 @@ export function createBuoyMcpServer(options: BuoyMcpOptions): McpServer {
             : null,
         });
       }
-      return json({ value, matches, suggestion: matches[0] ? `Use ${matches[0].name} instead of ${value}` : null });
+      const suggestion = !matches[0]
+        ? null
+        : matches.length > 1 && !property
+          ? `Use ${matches[0].name} instead of ${value}. Multiple semantic tokens share that value; pick the one matching the role (surface, text, border, interactive).`
+          : `Use ${matches[0].name} instead of ${value}`;
+      return json({ value, matches, suggestion });
     },
   );
 
@@ -170,7 +176,7 @@ export function createBuoyMcpServer(options: BuoyMcpOptions): McpServer {
     {
       title: "Design context for the file you are editing",
       description:
-        "Before you edit a UI file, get only the design context it needs: tokens the file already uses, tokens its neighbours use, the scale steps for the kinds of values it contains (spacing, type, radius), components in the same folder or already imported that you should reuse, the drift already in it, and the team's decisions (values they chose to keep, which you must not replace, and values they always want flagged). Much smaller than the full token list. Then write values from it and run check_ui_against_design_system on the file.",
+        "Before you edit a UI file, get only the design context it needs: tokens the file already uses, tokens its neighbours use, the scale steps for the kinds of values it contains (spacing, type, radius), components in the same folder or already imported that you should reuse, the drift already in it, deprecated tokens or components to avoid, and the team's decisions (values they chose to keep, which you must not replace, and values they always want flagged). Much smaller than the full token list. Then write values from it and run check_ui_against_design_system on the file.",
       inputSchema: {
         file: z.string().describe("Repository-relative or absolute path of the file you are about to edit (it may not exist yet)"),
       },

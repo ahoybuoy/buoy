@@ -9,12 +9,12 @@ import { buildFileContext, categoriesIn, tokenNeedles } from "../file-context.js
 import { createBuoyMcpServer } from "../server.js";
 import { ScanOrchestrator } from "../../scan/orchestrator.js";
 
-const color = (name: string, hex: string) =>
-  ({ name, category: "color", value: { type: "color", hex }, source: { type: "css", path: "src/tokens.css" } }) as unknown as DesignToken;
+const color = (name: string, hex: string, deprecated = false) =>
+  ({ name, category: "color", value: { type: "color", hex }, source: { type: "css", path: "src/tokens.css" }, metadata: deprecated ? { deprecated: true } : {} }) as unknown as DesignToken;
 const space = (name: string, value: number) =>
   ({ name, category: "spacing", value: { type: "spacing", value, unit: "px" }, source: { type: "css", path: "src/tokens.css" } }) as unknown as DesignToken;
-const component = (name: string, path: string) =>
-  ({ id: `react:${path}:${name}`, name, source: { type: "react", path, exportName: name } }) as unknown as Component;
+const component = (name: string, path: string, deprecated = false) =>
+  ({ id: `react:${path}:${name}`, name, source: { type: "react", path, exportName: name }, metadata: deprecated ? { deprecated: true } : {} }) as unknown as Component;
 
 describe("tokenNeedles", () => {
   const count = (name: string, text: string) => tokenNeedles(name).reduce((n, re) => n + (text.match(re)?.length ?? 0), 0);
@@ -75,6 +75,7 @@ describe("buildFileContext", () => {
       "Button src/components/Button.tsx",
     ]);
     expect(ctx.existingIssues).toEqual({ total: 1, top: ["line 2: 12px -> --space-3"] });
+    expect(ctx.avoid).toBeUndefined();
   });
 
   it("handles a file that does not exist yet", () => {
@@ -82,6 +83,33 @@ describe("buildFileContext", () => {
     expect(ctx.usedHere).toEqual([]);
     expect(ctx.scales).toEqual({});
     expect(ctx.components.map((c) => c.split(" ")[0])).toEqual(["Badge", "Button", "Card"]);
+    expect(ctx.avoid).toBeUndefined();
+  });
+
+  it("never recommends deprecated components and lists referenced deprecated patterns in avoid", () => {
+    const ctx = buildFileContext({
+      file: {
+        path: "src/components/Card.tsx",
+        content: 'import { OldButton } from "./OldButton";\n<div className="bg-legacy" />',
+      },
+      neighbors: [{ path: "src/components/Button.tsx", content: 'className="text-muted"\n<OldBadge />' }],
+      tokens: [...tokens, color("--color-legacy", "#111111", true)],
+      components: [
+        ...components,
+        component("OldButton", "src/components/OldButton.tsx", true),
+        component("OldBadge", "src/components/OldBadge.tsx", true),
+      ],
+      issues: [],
+    });
+    expect(ctx.components.some((c) => c.startsWith("OldButton") || c.startsWith("OldBadge"))).toBe(false);
+    expect(ctx.usedHere.some((t) => t.startsWith("--color-legacy"))).toBe(false);
+    expect(ctx.avoid).toEqual([
+      "--color-legacy (deprecated token)",
+      "OldBadge src/components/OldBadge.tsx (deprecated component)",
+      "OldButton src/components/OldButton.tsx (deprecated component)",
+    ]);
+    expect(ctx.note).toMatch(/avoid/);
+    expect(ctx.note).toMatch(/neighboring files/);
   });
 });
 
@@ -109,6 +137,27 @@ describe("MCP server: slim tokens and context_for_file", () => {
     return dir;
   }
 
+  function semanticRepo() {
+    const dir = mkdtempSync(join(tmpdir(), "buoy-role-"));
+    mkdirSync(join(dir, ".git"));
+    mkdirSync(join(dir, "src", "components"), { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "role", dependencies: { react: "18" } }));
+    writeFileSync(join(dir, "src", "tokens.css"), ":root {\n  --color-bg: #ffffff;\n  --color-text: #ffffff;\n  --color-border: #ffffff;\n  --color-white: #ffffff;\n}\n");
+    writeFileSync(join(dir, "src", "main.tsx"), 'import "./tokens.css";\n');
+    writeFileSync(join(dir, "src", "components", "Card.tsx"), 'export function Card() {\n  return <div style={{ backgroundColor: "#ffffff" }}>hi</div>;\n}\n');
+    writeFileSync(
+      join(dir, "src", "tokens.json"),
+      JSON.stringify({
+        color: {
+          legacy: { $value: "#111111", $type: "color", $deprecated: true },
+        },
+      }),
+    );
+    writeFileSync(join(dir, "src", "components", "Legacy.tsx"), '/** @deprecated Use Card instead */\nexport function Legacy() {\n  return <div style={{ color: "var(--color-legacy)" }} />;\n}\n');
+    writeFileSync(join(dir, "src", "components", "UsesLegacy.tsx"), 'import { Legacy } from "./Legacy";\nexport function UsesLegacy() {\n  return <Legacy />;\n}\nexport const legacy = "color.legacy";\n');
+    return dir;
+  }
+
   it("lists a summary without arguments and the full list with a category", async () => {
     const call = await connect(repo());
     const slim = await call("list_design_tokens");
@@ -127,8 +176,33 @@ describe("MCP server: slim tokens and context_for_file", () => {
     expect(ctx.usedHere.some((t: string) => t.startsWith("--color-brand "))).toBe(true);
     expect(ctx.scales.spacing).toEqual(["--space-2 8px", "--space-4 16px"]);
     expect(ctx.teamDecisions.sources[0]).toBe(".buoy.yaml");
+    expect(ctx.avoid).toBeUndefined();
     const outside = await call("context_for_file", { file: "../elsewhere.tsx" });
     expect(outside.error).toMatch(/outside the repository/);
+  }, 60_000);
+
+  it("ranks find_token_for_value by property role and warns when several tokens share a value", async () => {
+    const call = await connect(semanticRepo());
+    const ambiguous = await call("find_token_for_value", { value: "#ffffff" });
+    expect(ambiguous.matches.length).toBeGreaterThan(1);
+    expect(ambiguous.suggestion).toMatch(/Multiple semantic tokens share that value/);
+    const surface = await call("find_token_for_value", { value: "#ffffff", property: "background-color" });
+    expect(surface.matches[0].name).toBe("--color-bg");
+    const text = await call("find_token_for_value", { value: "#ffffff", property: "color" });
+    expect(text.matches[0].name).toBe("--color-text");
+    const border = await call("find_token_for_value", { value: "#ffffff", property: "border-color" });
+    expect(border.matches[0].name).toBe("--color-border");
+  }, 60_000);
+
+  it("keeps deprecated components and tokens out of context_for_file reuse lists", async () => {
+    const call = await connect(semanticRepo());
+    const ctx = await call("context_for_file", { file: "src/components/UsesLegacy.tsx" });
+    expect(ctx.components.some((c: string) => c.startsWith("Legacy "))).toBe(false);
+    expect(ctx.avoid).toEqual(expect.arrayContaining([
+      "color.legacy (deprecated token)",
+      "Legacy src/components/Legacy.tsx (deprecated component)",
+    ]));
+    expect(ctx.note).toMatch(/avoid/);
   }, 60_000);
 
   it("answers from one scan, even when the scan cache expires mid-answer", async () => {

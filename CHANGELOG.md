@@ -9,8 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Property-based tests for token comparison, token parsing, color confidence scoring, and drift aggregation in `@buoy-design/core`
+- Semantic colour-role ranking for token suggestions and MCP `find_token_for_value`, plus `avoid` in `context_for_file` so agents skip deprecated tokens and components
 
 ### Fixed
+- Deprecated tokens are no longer offered as replacements for hardcoded values
+- `context_for_file` no longer recommends deprecated components for reuse
 - `compareTokens` now matches tokens by identity first so self-comparison stays reflexive when several tokens share a name
 - `compareTokens` treats identical shadow, typography, and border values as equal when scoring drift
 - `parseTokenFile` no longer throws on `null` dimension values and keeps spacing values finite with valid units

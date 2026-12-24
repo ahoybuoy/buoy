@@ -49,6 +49,27 @@ describe("value matching", () => {
   it("treats rem and px as the same length at the default root size", () => {
     expect(findTokensByValue(tokens, "0.5rem").map((t) => t.name)).toEqual(["--space-2"]);
   });
+
+  it("never returns deprecated tokens as replacements", () => {
+    const withDeprecated = [
+      ...tokens,
+      { ...token("--color-legacy", { type: "color", hex: "#ffffff" }, "color"), metadata: { deprecated: true } },
+    ];
+    expect(findTokensByValue(withDeprecated, "#fff").map((t) => t.name)).toEqual(["--color-white"]);
+  });
+
+  it("ranks same-value colour tokens by the property's semantic role", () => {
+    const semantic = [
+      token("--color-border", { type: "color", hex: "#ffffff" }, "color"),
+      token("--color-bg", { type: "color", hex: "#ffffff" }, "color"),
+      token("--color-text", { type: "color", hex: "#ffffff" }, "color"),
+      token("--color-white", { type: "color", hex: "#ffffff" }, "color"),
+    ];
+    expect(findTokensByValue(semantic, "#fff", "color", "background-color").map((t) => t.name)[0]).toBe("--color-bg");
+    expect(findTokensByValue(semantic, "#fff", "color", "color").map((t) => t.name)[0]).toBe("--color-text");
+    expect(findTokensByValue(semantic, "#fff", "color", "border-color").map((t) => t.name)[0]).toBe("--color-border");
+    expect(findTokensByValue(semantic, "#fff", "color", "hover").map((t) => t.name)[0]).toBe("--color-white");
+  });
 });
 
 describe("drift issues", () => {

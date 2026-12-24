@@ -43,6 +43,8 @@ export interface FileContext {
   scales: Record<string, string[]>;
   /** Components to reuse before rebuilding: "Name path", "(imported)" when the file already imports it. */
   components: string[];
+  /** Deprecated tokens or components referenced here or nearby; omitted when none are found. */
+  avoid?: string[];
   /** Drift already in the file, at most a few. */
   existingIssues: { total: number; top: string[] };
   note: string;
@@ -183,6 +185,7 @@ export function buildFileContext(input: FileContextInput): FileContext {
   const imported = importsIn(file.content);
   const self = basename(file.path).replace(/\.\w+$/, "");
   const reusable = components
+    .filter((c) => !c.metadata?.deprecated)
     .map((c) => ({ name: c.name, path: componentPath(c) }))
     .filter((c): c is { name: string; path: string } => c.path !== null && c.path !== file.path && c.name !== self)
     .map((c) => ({ ...c, imported: imported.has(c.name) }))
@@ -191,9 +194,29 @@ export function buildFileContext(input: FileContextInput): FileContext {
   const seen = new Set<string>();
   const uniqueComponents = reusable.filter((c) => !seen.has(c.name) && seen.add(c.name)).slice(0, MAX_COMPONENTS);
 
-  const note = live.length === 0
+  const nearbyAndHere = `${file.content}\n${neighborText}`;
+  const avoid: string[] = [];
+  for (const token of tokens) {
+    if (!token.metadata?.deprecated) continue;
+    if (countUses(nearbyAndHere, tokenNeedles(token.name)) > 0) {
+      avoid.push(`${token.name} (deprecated token)`);
+    }
+  }
+  for (const component of components) {
+    if (!component.metadata?.deprecated) continue;
+    const re = new RegExp(`(?<![\\w-])${escapeRegExp(component.name)}(?![\\w-])`, "g");
+    if ((nearbyAndHere.match(re)?.length ?? 0) === 0) continue;
+    const path = componentPath(component);
+    avoid.push(path ? `${component.name} ${path} (deprecated component)` : `${component.name} (deprecated component)`);
+  }
+  avoid.sort((a, b) => a.localeCompare(b));
+
+  const baseNote = live.length === 0
     ? "This repo has no design tokens; call list_design_tokens for the values its code already uses most."
     : "Write values from usedHere and scales instead of new literals; reuse a listed component before writing a new one. After editing, run check_ui_against_design_system on this file.";
+  const note = avoid.length > 0
+    ? `${baseNote} Do not copy patterns listed in avoid, even if neighboring files use them.`
+    : baseNote;
 
   const used = (u: Used) => `${u.name} ${u.value} ×${u.uses}`;
   return {
@@ -202,6 +225,7 @@ export function buildFileContext(input: FileContextInput): FileContext {
     usedNearby: nearby.slice(0, MAX_NEARBY).map(used),
     scales,
     components: uniqueComponents.map((c) => `${c.name} ${c.path}${c.imported ? " (imported)" : ""}`),
+    ...(avoid.length > 0 ? { avoid } : {}),
     existingIssues: {
       total: issues.length,
       top: issues.slice(0, MAX_ISSUES).map((i) =>

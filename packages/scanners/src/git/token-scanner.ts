@@ -588,7 +588,8 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
       aliases: [],
       usedBy: [],
       metadata: {
-        description: value.description as string | undefined,
+        description: (value.description ?? value.$description) as string | undefined,
+        ...((value.$deprecated === true || value.deprecated === true) ? { deprecated: true } : {}),
       },
       scannedAt: new Date(),
     };

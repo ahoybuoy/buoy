@@ -32,6 +32,73 @@ export function propertySizeFamily(property: string): SizeFamily {
   return "spacing";
 }
 
+/** What a colour is used for: a fill, type, stroke, control, or shadow. */
+export type ColorRole = "surface" | "text" | "border" | "interactive" | "shadow" | "unknown";
+
+const INTERACTIVE_STATE = /(?:^|[:_\-\s.])(?:hover|focus(?:-visible)?|active|pressed|selected)(?:$|[:_\-\s.])/;
+
+/** The role a CSS/JSX property's colour value belongs to. */
+export function propertyColorRole(property: string): ColorRole {
+  const raw = property.toLowerCase();
+  // Hover/focus (and similar) states pick interactive tokens even when the
+  // underlying declaration is a background or border colour.
+  if (INTERACTIVE_STATE.test(raw) || raw.includes("hover") || raw.includes("focus")) return "interactive";
+  const p = raw.replace(/[-_\s:]/g, "");
+  if (p.includes("shadow")) return "shadow";
+  if (p.includes("border") || p.includes("outline") || p.includes("ring") || p.includes("stroke") || p.includes("divide") || p === "bd") {
+    return "border";
+  }
+  if (p.includes("background") || p === "bg" || p.startsWith("bg") || p.includes("surface") || p === "fill") {
+    return "surface";
+  }
+  if (
+    p === "color" ||
+    p === "c" ||
+    p === "fg" ||
+    p.includes("text") ||
+    p.includes("foreground") ||
+    p.includes("caret") ||
+    p.includes("placeholder") ||
+    p.includes("decoration")
+  ) {
+    return "text";
+  }
+  if (p.includes("accent") || p.includes("interactive") || p.includes("link")) return "interactive";
+  return "unknown";
+}
+
+function nameHasRoleWord(name: string, words: string[]): boolean {
+  return words.some((word) => new RegExp(`(?:^|[-_./])${word}(?:$|[-_./\\d])`).test(name));
+}
+
+/** The role a token belongs to, from its name and then its category. */
+export function tokenColorRole(token: DesignToken): ColorRole {
+  const name = token.name.toLowerCase();
+  if (/radius|rounded/.test(name)) return "unknown";
+  if (nameHasRoleWord(name, ["hover", "focus", "focus-visible", "active", "pressed", "interactive"]) || /hover|focus|interactive/.test(name)) {
+    return "interactive";
+  }
+  if (token.category === "shadow" || /shadow/.test(name)) return "shadow";
+  if (nameHasRoleWord(name, ["border", "outline", "ring", "stroke", "divider", "separator"]) || /border|outline|divider|separator/.test(name)) {
+    return "border";
+  }
+  if (nameHasRoleWord(name, ["bg", "background", "surface", "canvas"]) || /background|surface/.test(name)) {
+    return "surface";
+  }
+  if (nameHasRoleWord(name, ["text", "fg", "foreground", "content", "ink", "placeholder"]) || /foreground|placeholder/.test(name)) {
+    return "text";
+  }
+  return "unknown";
+}
+
+/** Lower is better: matching role, then neutral/unknown, then a conflicting role. */
+function colorRoleRank(tokenRole: ColorRole, wanted?: ColorRole): number {
+  if (!wanted || wanted === "unknown") return 0;
+  if (tokenRole === wanted) return 0;
+  if (tokenRole === "unknown") return 1;
+  return 2;
+}
+
 /** The family a token belongs to, from its category and then its name. */
 export function tokenSizeFamily(token: DesignToken): SizeFamily | "unknown" {
   const name = token.name.toLowerCase();
@@ -75,11 +142,12 @@ export class TokenSuggestionService {
     hardcodedValue: string,
     tokens: DesignToken[],
     maxSuggestions: number = TOKEN_SUGGESTION_CONFIG.maxSuggestions,
+    options?: { role?: ColorRole },
   ): TokenSuggestion[] {
-    const suggestions: TokenSuggestion[] = [];
+    const ranked: Array<TokenSuggestion & { roleRank: number }> = [];
     const normalizedInput = this.normalizeColor(hardcodedValue);
 
-    if (!normalizedInput) return suggestions;
+    if (!normalizedInput) return [];
 
     for (const token of tokens) {
       if (token.value.type !== "color") continue;
@@ -89,22 +157,27 @@ export class TokenSuggestionService {
 
       if (similarity >= TOKEN_SUGGESTION_CONFIG.colorSimilarityThreshold) {
         // Only suggest tokens with >= 80% similarity
-        suggestions.push({
+        ranked.push({
           hardcodedValue,
           suggestedToken: token.name,
           tokenValue: token.value.hex,
           confidence: similarity,
+          roleRank: colorRoleRank(tokenColorRole(token), options?.role),
         });
       }
     }
 
-    // Sort by confidence (stable: alphabetical tiebreaker) and return top suggestions
-    return suggestions
+    // Sort by confidence, then by semantic role (matching / unknown before a
+    // conflicting role such as a border token on background-color), then name.
+    return ranked
       .sort((a, b) => {
         const diff = b.confidence - a.confidence;
-        return diff !== 0 ? diff : a.suggestedToken.localeCompare(b.suggestedToken);
+        if (diff !== 0) return diff;
+        if (a.roleRank !== b.roleRank) return a.roleRank - b.roleRank;
+        return a.suggestedToken.localeCompare(b.suggestedToken);
       })
-      .slice(0, maxSuggestions);
+      .slice(0, maxSuggestions)
+      .map(({ roleRank: _, ...suggestion }) => suggestion);
   }
 
   /**
@@ -194,7 +267,9 @@ export class TokenSuggestionService {
       let tokenSuggestions: TokenSuggestion[] = [];
 
       if (hv.type === "color") {
-        tokenSuggestions = this.findColorTokenSuggestions(hv.value, tokens);
+        tokenSuggestions = this.findColorTokenSuggestions(hv.value, tokens, undefined, {
+          role: propertyColorRole(hv.property),
+        });
       } else if (hv.type === "fontSize") {
         // For font sizes, prefer typography tokens over spacing tokens
         tokenSuggestions = this.findSpacingTokenSuggestions(hv.value, tokens, undefined, { categoryFilter: "typography" });
