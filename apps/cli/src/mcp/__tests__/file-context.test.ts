@@ -34,6 +34,12 @@ describe("tokenNeedles", () => {
     expect(count("--radius-sm", 'className="text-sm rounded-sm rounded-tl-sm"')).toBe(2);
     expect(count("--spacing-4", 'className="p-4 mt-4 gap-x-4 text-4"')).toBe(3);
   });
+
+  it("matches dotted tokens only in their own utility namespace", () => {
+    expect(count("color.small", 'className="bg-small text-small"')).toBe(2);
+    expect(count("color.small", 'className="p-small"')).toBe(0);
+    expect(count("color.small", "const x = color.small;")).toBe(1);
+  });
 });
 
 describe("categoriesIn", () => {
@@ -110,6 +116,31 @@ describe("buildFileContext", () => {
     ]);
     expect(ctx.note).toMatch(/avoid/);
     expect(ctx.note).toMatch(/neighboring files/);
+  });
+
+  it("does not warn about a deprecated component when only a live namesake is imported", () => {
+    const ctx = buildFileContext({
+      file: { path: "src/ui/Card.tsx", content: 'import { Button } from "./Button";\n<Button />' },
+      neighbors: [],
+      tokens,
+      components: [
+        component("Button", "src/ui/Button.tsx"),
+        component("Button", "src/legacy/Button.tsx", true),
+      ],
+      issues: [],
+    });
+    expect(ctx.avoid).toBeUndefined();
+  });
+
+  it("does not treat a spacing utility as a use of a deprecated colour token", () => {
+    const ctx = buildFileContext({
+      file: { path: "src/components/Card.tsx", content: 'className="p-small"' },
+      neighbors: [],
+      tokens: [...tokens, color("color.small", "#111111", true)],
+      components,
+      issues: [],
+    });
+    expect(ctx.avoid).toBeUndefined();
   });
 });
 
@@ -192,6 +223,8 @@ describe("MCP server: slim tokens and context_for_file", () => {
     expect(text.matches[0].name).toBe("--color-text");
     const border = await call("find_token_for_value", { value: "#ffffff", property: "border-color" });
     expect(border.matches[0].name).toBe("--color-border");
+    const unknown = await call("find_token_for_value", { value: "#ffffff", property: "--panel-color" });
+    expect(unknown.suggestion).toMatch(/Multiple semantic tokens share that value/);
   }, 60_000);
 
   it("keeps deprecated components and tokens out of context_for_file reuse lists", async () => {

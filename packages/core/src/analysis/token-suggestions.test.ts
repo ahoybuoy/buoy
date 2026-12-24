@@ -412,6 +412,19 @@ describe("TokenSuggestionService", () => {
       expect(tokenColorRole(colorTok("--color-interactive", "#fff"))).toBe("interactive");
       expect(tokenColorRole(colorTok("--color-hover", "#fff"))).toBe("interactive");
       expect(tokenColorRole(colorTok("--color-white", "#fff"))).toBe("unknown");
+      expect(tokenColorRole(colorTok("--color-text-on-surface", "#fff"))).toBe("text");
+      expect(tokenColorRole(colorTok("--color-text-on-background", "#fff"))).toBe("text");
+    });
+
+    it("does not offer a deprecated token as a colour replacement", () => {
+      const s = service.generateTokenSuggestions(
+        [{ type: "color", value: "#ffffff", property: "background-color", location: "a.tsx:1" }],
+        [
+          { ...colorTok("--color-bg", "#ffffff"), metadata: { deprecated: true } },
+          colorTok("--color-white", "#ffffff"),
+        ],
+      );
+      expect(s.get(tokenSuggestionKey("background-color", "#ffffff"))![0]!.suggestedToken).toBe("--color-white");
     });
 
     it("prefers the surface token for background-color when several tokens share a hex", () => {

@@ -114,7 +114,7 @@ export function findTokensByValue(tokens: DesignToken[], value: string, category
     .filter((t) => !t.metadata?.deprecated)
     .filter((t) => !category || t.category === category)
     .filter((t) => comparableValue(formatTokenValue(t)) === wanted);
-  if (property) {
+  if (property && propertyColorRole(property) !== "unknown") {
     matches.sort((a, b) => colorRoleRank(a, property) - colorRoleRank(b, property) || a.name.localeCompare(b.name));
   }
   return matches.map(summarizeToken);

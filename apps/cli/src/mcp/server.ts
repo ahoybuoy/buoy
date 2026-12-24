@@ -9,6 +9,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import type { Component, DesignToken } from "@buoy-design/core";
+import { propertyColorRole } from "@buoy-design/core";
 import { generateContext } from "../services/context-generator.js";
 import { ScanOrchestrator } from "../scan/orchestrator.js";
 import { describeUnloadedTokenFile } from "../scan/token-reach.js";
@@ -162,9 +163,10 @@ export function createBuoyMcpServer(options: BuoyMcpOptions): McpServer {
             : null,
         });
       }
+      const roleKnown = Boolean(property && propertyColorRole(property) !== "unknown");
       const suggestion = !matches[0]
         ? null
-        : matches.length > 1 && !property
+        : matches.length > 1 && !roleKnown
           ? `Use ${matches[0].name} instead of ${value}. Multiple semantic tokens share that value; pick the one matching the role (surface, text, border, interactive).`
           : `Use ${matches[0].name} instead of ${value}`;
       return json({ value, matches, suggestion });

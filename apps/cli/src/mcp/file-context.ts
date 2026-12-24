@@ -8,7 +8,7 @@
  * could reuse, and the drift already in it. This builds that, deterministic
  * and small.
  */
-import { basename, dirname } from "node:path";
+import { basename, dirname, join, normalize } from "node:path";
 import type { Component, DesignToken } from "@buoy-design/core";
 import { formatTokenValue, type DriftIssue } from "./project.js";
 
@@ -95,9 +95,18 @@ export function tokenNeedles(name: string): RegExp[] {
     }
   }
   if (bare.includes(".")) {
-    // Dotted names (colors.brand.500) appear as brand-500 in classes and as is in JS.
-    const tail = bare.split(".").slice(1).join("-");
-    if (tail) needles.push(new RegExp(`(?<![\\w-])[a-z]+-${escapeRegExp(tail)}(?![\\w-])`, "g"));
+    // Dotted names (color.brand) appear as brand in that namespace's utilities
+    // (`bg-brand`) and as the dotted name in JS. A spacing utility `p-small`
+    // is not a use of `color.small`.
+    const [ns, ...rest] = bare.split(".");
+    const tail = rest.join("-");
+    if (ns && tail) {
+      for (const [namespace, utilities] of UTILITIES_BY_NAMESPACE) {
+        if (!namespace.test(`${ns}-`)) continue;
+        needles.push(new RegExp(`(?<![\\w-])(?:${utilities})-${escapeRegExp(tail)}(?![\\w-])`, "g"));
+        break;
+      }
+    }
   }
   return needles;
 }
@@ -140,8 +149,56 @@ function importsIn(content: string): Set<string> {
   return names;
 }
 
+function importBindings(content: string): Array<{ local: string; spec: string }> {
+  const out: Array<{ local: string; spec: string }> = [];
+  for (const m of content.matchAll(/import\s+(?:type\s+)?([\s\S]*?)\s+from\s+['"]([^'"]+)['"]/g)) {
+    const spec = m[2]!;
+    const clause = m[1]!.trim();
+    const named = clause.match(/\{([\s\S]*?)\}/);
+    if (named) {
+      for (const part of named[1]!.split(",")) {
+        const local = part.trim().split(/\s+as\s+/).pop()?.trim();
+        if (local && /^[A-Z]/.test(local)) out.push({ local, spec });
+      }
+    }
+    const def = /^(?:type\s+)?([A-Z][\w]*)/.exec(clause);
+    if (def && !clause.startsWith("{") && !clause.startsWith("*")) out.push({ local: def[1]!, spec });
+  }
+  return out;
+}
+
 function componentPath(component: Component): string | null {
   return "path" in component.source ? (component.source as { path: string }).path : null;
+}
+
+function stripExt(path: string): string {
+  return path.replace(/\.(tsx|ts|jsx|js|vue|svelte)$/, "").replace(/\/index$/, "");
+}
+
+function importResolvesTo(fromFile: string, spec: string, componentFile: string): boolean {
+  if (!spec.startsWith(".")) return false;
+  const resolved = normalize(join(dirname(fromFile), spec)).replace(/\\/g, "/");
+  return stripExt(resolved) === stripExt(componentFile);
+}
+
+function fileReferencesDeprecatedComponent(
+  file: SourceFile,
+  component: Component,
+  liveNames: Set<string>,
+): boolean {
+  const path = componentPath(component);
+  if (path && file.path === path) return false;
+  const bindings = importBindings(file.content);
+  if (path && bindings.some((b) => importResolvesTo(file.path, b.spec, path))) return true;
+  // A live component with the same name is the likely referent; only fall back
+  // to a bare name match when this deprecated component is the unique owner.
+  if (liveNames.has(component.name)) return false;
+  const locals = new Set([component.name, ...bindings.filter((b) => b.local === component.name).map((b) => b.local)]);
+  for (const local of locals) {
+    const re = new RegExp(`(?<![\\w-])${escapeRegExp(local)}(?![\\w-])`, "g");
+    if ((file.content.match(re)?.length ?? 0) > 0) return true;
+  }
+  return false;
 }
 
 export function buildFileContext(input: FileContextInput): FileContext {
@@ -195,6 +252,8 @@ export function buildFileContext(input: FileContextInput): FileContext {
   const uniqueComponents = reusable.filter((c) => !seen.has(c.name) && seen.add(c.name)).slice(0, MAX_COMPONENTS);
 
   const nearbyAndHere = `${file.content}\n${neighborText}`;
+  const sources = [file, ...neighbors];
+  const liveNames = new Set(components.filter((c) => !c.metadata?.deprecated).map((c) => c.name));
   const avoid: string[] = [];
   for (const token of tokens) {
     if (!token.metadata?.deprecated) continue;
@@ -204,8 +263,7 @@ export function buildFileContext(input: FileContextInput): FileContext {
   }
   for (const component of components) {
     if (!component.metadata?.deprecated) continue;
-    const re = new RegExp(`(?<![\\w-])${escapeRegExp(component.name)}(?![\\w-])`, "g");
-    if ((nearbyAndHere.match(re)?.length ?? 0) === 0) continue;
+    if (!sources.some((source) => fileReferencesDeprecatedComponent(source, component, liveNames))) continue;
     const path = componentPath(component);
     avoid.push(path ? `${component.name} ${path} (deprecated component)` : `${component.name} (deprecated component)`);
   }

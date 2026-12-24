@@ -70,6 +70,14 @@ describe("value matching", () => {
     expect(findTokensByValue(semantic, "#fff", "color", "border-color").map((t) => t.name)[0]).toBe("--color-border");
     expect(findTokensByValue(semantic, "#fff", "color", "hover").map((t) => t.name)[0]).toBe("--color-white");
   });
+
+  it("does not reorder non-colour matches when the property has no colour role", () => {
+    const sized = [
+      token("--space-2", { type: "spacing", value: 8, unit: "px" }, "spacing"),
+      token("--radius-md", { type: "raw", value: "8px" }, "border"),
+    ];
+    expect(findTokensByValue(sized, "8px", undefined, "padding").map((t) => t.name)).toEqual(["--space-2", "--radius-md"]);
+  });
 });
 
 describe("drift issues", () => {
@@ -94,6 +102,13 @@ describe("drift issues", () => {
     ]);
     expect(cssIssues[0].severity).toBe("warning");
     expect(cssIssues[2].severity).toBe("info");
+
+    const sameHex = [
+      token("--color-bg", { type: "color", hex: "#ffffff" }, "color"),
+      token("--color-text", { type: "color", hex: "#ffffff" }, "color"),
+    ];
+    expect(issuesFromSignals(extractFileSignals(".a { color: #fff; }\n", "src/a.css"), sameHex)[0]?.suggested).toBe("var(--color-text)");
+    expect(issuesFromSignals(extractFileSignals(".a { background-color: #fff; }\n", "src/a.css"), sameHex)[0]?.suggested).toBe("var(--color-bg)");
 
     const tsx = 'export const A = () => <div style={{ color: "#1a73e8", padding: 8 }} />;\n';
     const tsxIssues = issuesFromSignals(extractFileSignals(tsx, "src/A.tsx"), tokens);

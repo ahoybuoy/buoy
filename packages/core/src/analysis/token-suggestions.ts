@@ -82,11 +82,12 @@ export function tokenColorRole(token: DesignToken): ColorRole {
   if (nameHasRoleWord(name, ["border", "outline", "ring", "stroke", "divider", "separator"]) || /border|outline|divider|separator/.test(name)) {
     return "border";
   }
-  if (nameHasRoleWord(name, ["bg", "background", "surface", "canvas"]) || /background|surface/.test(name)) {
-    return "surface";
-  }
+  // `text-on-surface` is a text colour; the `on-*` part is context, not the role.
   if (nameHasRoleWord(name, ["text", "fg", "foreground", "content", "ink", "placeholder"]) || /foreground|placeholder/.test(name)) {
     return "text";
+  }
+  if (nameHasRoleWord(name, ["bg", "background", "surface", "canvas"]) || /background|surface/.test(name)) {
+    return "surface";
   }
   return "unknown";
 }
@@ -150,6 +151,7 @@ export class TokenSuggestionService {
     if (!normalizedInput) return [];
 
     for (const token of tokens) {
+      if (token.metadata?.deprecated) continue;
       if (token.value.type !== "color") continue;
 
       const tokenHex = token.value.hex.toLowerCase();
@@ -259,7 +261,7 @@ export class TokenSuggestionService {
   ): Map<string, TokenSuggestion[]> {
     // A token that changes value (a dark theme, a media query) is never a fix
     // for a fixed literal; the cloud's suggestion builder applies the same rule.
-    const tokens = fixedValueTokens(allTokens);
+    const tokens = fixedValueTokens(allTokens).filter((token) => !token.metadata?.deprecated);
     // Keyed by tokenSuggestionKey(property, value).
     const suggestions = new Map<string, TokenSuggestion[]>();
 

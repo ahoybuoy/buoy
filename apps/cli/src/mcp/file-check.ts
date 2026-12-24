@@ -376,7 +376,8 @@ export function issuesFromSignals(signals: RawSignal[], allTokens: DesignToken[]
     if (seen.has(key)) continue;
     seen.add(key);
     const category = SIGNAL_CATEGORY[s.type];
-    const matches = findTokensByValue(sameKindTokens(tokens, s.type), current, category);
+    const property = typeof s.metadata?.property === "string" ? s.metadata.property : undefined;
+    const matches = findTokensByValue(sameKindTokens(tokens, s.type), current, category, property);
     const first = matches[0];
     // A unitless line height (1.5) scales with the font size and is almost
     // always a deliberate type decision. Name it only when a token holds the

@@ -412,6 +412,7 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
     const processTokens = (
       obj: Record<string, unknown>,
       prefix: string = "",
+      inheritedDeprecated?: boolean,
     ) => {
       for (const [key, value] of Object.entries(obj)) {
         const tokenName = prefix ? `${prefix}.${key}` : key;
@@ -421,10 +422,14 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
             tokenName,
             value,
             relativePath,
+            inheritedDeprecated,
           );
           if (token) tokens.push(token);
         } else if (typeof value === "object" && value !== null) {
-          processTokens(value as Record<string, unknown>, tokenName);
+          const group = value as Record<string, unknown>;
+          const groupFlag = this.deprecatedFlag(group.$deprecated ?? group.deprecated);
+          const nextDeprecated = groupFlag === false ? false : groupFlag === true ? true : inheritedDeprecated;
+          processTokens(group, tokenName, nextDeprecated);
         }
       }
     };
@@ -556,10 +561,19 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
     return false;
   }
 
+  /** DTCG `$deprecated` is `true`, `false`, or a string reason. */
+  private deprecatedFlag(value: unknown): boolean | undefined {
+    if (value === true) return true;
+    if (value === false) return false;
+    if (typeof value === "string" && value.trim() !== "") return true;
+    return undefined;
+  }
+
   private createTokenFromJson(
     name: string,
     value: Record<string, unknown>,
     filePath: string,
+    inheritedDeprecated?: boolean,
   ): DesignToken | null {
     const rawValue = (value.value || value.$value) as
       | string
@@ -578,6 +592,13 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
     };
 
     const tokenValue = this.parseTokenValue(type, rawValue);
+    const ownDeprecated = this.deprecatedFlag(value.$deprecated ?? value.deprecated);
+    const deprecated = ownDeprecated === false ? false : ownDeprecated === true || inheritedDeprecated === true;
+    const deprecationReason = typeof value.$deprecated === "string"
+      ? value.$deprecated
+      : typeof value.deprecated === "string"
+        ? value.deprecated
+        : undefined;
 
     return {
       id: createTokenId(source, name),
@@ -589,7 +610,8 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
       usedBy: [],
       metadata: {
         description: (value.description ?? value.$description) as string | undefined,
-        ...((value.$deprecated === true || value.deprecated === true) ? { deprecated: true } : {}),
+        ...(deprecated ? { deprecated: true } : {}),
+        ...(deprecationReason ? { deprecationReason } : {}),
       },
       scannedAt: new Date(),
     };
