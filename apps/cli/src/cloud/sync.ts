@@ -4,7 +4,7 @@
  * Handles uploading scans to Buoy Cloud with offline support.
  */
 
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { createHash } from 'crypto';
 import { isLoggedIn } from './config.js';
 import {
@@ -47,9 +47,11 @@ export function getGitMetadata(cwd: string): {
   author?: string;
 } {
   try {
-    const commitSha = execSync('git rev-parse HEAD', { cwd, encoding: 'utf-8' }).trim();
-    const branch = execSync('git rev-parse --abbrev-ref HEAD', { cwd, encoding: 'utf-8' }).trim();
-    const author = execSync('git log -1 --format="%an <%ae>"', { cwd, encoding: 'utf-8' }).trim();
+    const options = { cwd, encoding: 'utf8' as const, stdio: 'pipe' as const };
+    const [commitSha, branch] = execFileSync('git', ['rev-parse', 'HEAD', '--abbrev-ref', 'HEAD'], options)
+      .trim().split(/\r?\n/);
+    if (!commitSha || !branch) return {};
+    const author = execFileSync('git', ['log', '-1', '--format=%an <%ae>', commitSha], options).trim();
     return { commitSha, branch, author };
   } catch {
     return {};

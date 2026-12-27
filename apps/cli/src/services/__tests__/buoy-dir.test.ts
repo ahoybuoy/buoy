@@ -74,6 +74,15 @@ describe("the ignore-list tip says what git ignores", () => {
     expect(tip).not.toMatch(/are git-ignored/);
   });
 
+  it("respects partial coverage and directory patterns in one check, even for tracked caches", () => {
+    const { root } = repo();
+    ensureBuoyDirSync(root);
+    writeFileSync(join(root, ".buoy/graph.json"), "{}");
+    execFileSync("git", ["add", "-f", ".buoy/graph.json"], { cwd: root });
+    writeFileSync(join(root, ".buoy/.gitignore"), "*.json\n!history.json\n!sync-queue.json\nrescue/\n");
+    expect(ignoreListTip(root)).toContain("does not cover history.json, sync-queue.json: add them");
+  });
+
   it("says the caches are ignored when Buoy wrote the file, and nothing about git outside a repository", () => {
     const { root } = repo();
     ensureBuoyDirSync(root);
