@@ -4,7 +4,7 @@
  * not surface every literal already in it.
  */
 import { execFileSync } from "node:child_process";
-import { isAbsolute, relative } from "node:path";
+import { relative, resolve, sep } from "node:path";
 
 const ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
 
@@ -54,9 +54,13 @@ function git(cwd: string, args: string[]): string | null {
   }
 }
 
+// The parser expects a b/ prefix even when Git is configured to use
+// mnemonic prefixes or no prefixes in human-readable diffs.
+const diffOptions = ["-U0", "--no-color", "--no-ext-diff", "--relative", "--src-prefix=a/", "--dst-prefix=b/"];
+
 /** Lines staged for commit, per repo-relative path. Null when this is not a git repository. */
 export function stagedChangedLines(projectRoot: string): Map<string, Set<number>> | null {
-  const diff = git(projectRoot, ["diff", "--cached", "-U0", "--no-color", "--no-ext-diff", "--relative"]);
+  const diff = git(projectRoot, ["diff", "--cached", ...diffOptions]);
   return diff === null ? null : addedLinesFromDiff(diff);
 }
 
@@ -65,14 +69,16 @@ export function stagedChangedLines(projectRoot: string): Map<string, Set<number>
  * every line as changed": a new or untracked file, or no git repository.
  */
 export function fileChangedLines(projectRoot: string, file: string): Set<number> | null {
-  const rel = isAbsolute(file) ? relative(projectRoot, file) : file;
+  // Git emits forward slashes and treats names like [id].tsx as patterns
+  // unless both the diff and the tracked-file fallback request literal paths.
+  const rel = relative(projectRoot, resolve(projectRoot, file)).split(sep).join("/");
   // A real hunk already proves the file is tracked and HEAD exists. Only
   // distinguish unchanged from untracked when the diff has no entry.
-  const diff = git(projectRoot, ["diff", "HEAD", "-U0", "--no-color", "--no-ext-diff", "--relative", "--", rel]);
+  const diff = git(projectRoot, ["--literal-pathspecs", "diff", "HEAD", ...diffOptions, "--", rel]);
   if (diff === null) return null;
   const lines = addedLinesFromDiff(diff).get(rel);
   if (lines) return lines;
-  return git(projectRoot, ["ls-files", "--error-unmatch", "--", rel]) === null ? null : new Set<number>();
+  return git(projectRoot, ["--literal-pathspecs", "ls-files", "--error-unmatch", "--", rel]) === null ? null : new Set<number>();
 }
 
 function repoPath(file: string): string {
@@ -85,9 +91,13 @@ function repoPath(file: string): string {
  * and its merge-base with HEAD is HEAD, which would hide every commit on the branch.
  */
 function branchPoint(projectRoot: string): string | null {
-  const current = git(projectRoot, ["rev-parse", "--verify", "-q", "--abbrev-ref", "HEAD"])?.trim();
+  const current = git(projectRoot, ["rev-parse", "--verify", "-q", "--symbolic-full-name", "HEAD"])?.trim();
   if (!current) return null;
-  const bases = ["origin/HEAD", "origin/main", "origin/master", "main", "master"].filter((base) => base !== current);
+  // Short names can resolve to a tag instead of the intended branch.
+  const bases = [
+    "refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master",
+    "refs/heads/main", "refs/heads/master",
+  ].filter((base) => base !== current);
   for (const base of bases) {
     // A merge-base equal to HEAD is a real answer: the branch has no commits of its own.
     // Trying the next ref could pick a stale local main and report other people's drift.
@@ -96,10 +106,11 @@ function branchPoint(projectRoot: string): string | null {
   }
   // Consult upstream only if no default ref worked. Compare the exact branch
   // name so origin/releases/feature is not mistaken for a copy of feature.
-  const upstream = git(projectRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])?.trim();
-  if (upstream) {
-    const upstreamBranch = git(projectRoot, ["config", "--get", `branch.${current}.merge`])?.trim();
-    if (upstreamBranch !== `refs/heads/${current}`) {
+  const upstream = git(projectRoot, ["rev-parse", "--symbolic-full-name", "@{upstream}"])?.trim();
+  if (upstream && current.startsWith("refs/heads/")) {
+    const branch = current.slice("refs/heads/".length);
+    const upstreamBranch = git(projectRoot, ["config", "--get", `branch.${branch}.merge`])?.trim();
+    if (upstreamBranch !== current) {
       return git(projectRoot, ["merge-base", "HEAD", upstream])?.trim() || "HEAD";
     }
   }
@@ -134,7 +145,7 @@ export function branchChangedLines(projectRoot: string): Map<string, Set<number>
     // Working tree against the base, so line numbers match the files the hook reads.
     // A staged edit that is still in the worktree is included. Index-only coordinates are not:
     // the hook scans the worktree, not the index.
-    addDiff(changed, git(projectRoot, ["diff", base, "-U0", "--no-color", "--no-ext-diff", "--relative"]));
+    addDiff(changed, git(projectRoot, ["diff", base, ...diffOptions]));
   }
   const untracked = git(projectRoot, ["ls-files", "--others", "--exclude-standard", "-z"]);
   if (untracked) {
