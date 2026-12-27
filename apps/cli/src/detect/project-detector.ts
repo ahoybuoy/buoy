@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'fs';
-import { resolve, basename } from 'path';
-import { glob } from 'glob';
+import { resolve, basename, posix } from 'path';
+import { Glob, glob } from 'glob';
+import { Minimatch } from 'minimatch';
 
 export interface DetectedProject {
   name: string;
@@ -263,6 +264,22 @@ const TEMPLATE_DIRS = [
   { dir: 'public', ext: 'svg', type: 'svg' as const },
   { dir: 'assets', ext: 'svg', type: 'svg' as const },
 ];
+
+async function countExtensions(cwd: string, extensions: readonly string[], ignore: string[]) {
+  const counts = new Map<string, number>();
+  if (!existsSync(cwd) || !statSync(cwd).isDirectory()) return counts;
+
+  const suffixes = [...new Set(extensions)];
+  const scan = new Glob(`**/*.@(${suffixes.join('|')})`, { cwd, ignore, maxDepth: 8 });
+  for (const file of await scan.walk()) {
+    const path = scan.nocase ? file.toLowerCase() : file;
+    // A single file can count for both .erb and .html.erb.
+    for (const ext of suffixes) {
+      if (path.endsWith(`.${ext}`)) counts.set(ext, (counts.get(ext) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
 
 // Token file patterns
 const TOKEN_PATTERNS: { pattern: string; type: TokenLocation['type']; name: string }[] = [
@@ -836,129 +853,81 @@ export class ProjectDetector {
 
   private async detectComponents(): Promise<ComponentLocation[]> {
     const locations: ComponentLocation[] = [];
-
-    // Check JS component directories
-    for (const dir of COMPONENT_DIRS) {
-      const fullPath = resolve(this.root, dir);
-      if (existsSync(fullPath) && statSync(fullPath).isDirectory()) {
-        // Count component files per extension
-        const extensionCounts: Record<string, number> = {};
-        const extensions = ['tsx', 'jsx', 'vue', 'svelte'];
-
-        for (const ext of extensions) {
-          const files = (await glob(`**/*.${ext}`, {
-            cwd: fullPath,
-            ignore: ['**/*.test.*', '**/*.spec.*', '**/*.stories.*', '**/node_modules/**'],
-            maxDepth: 8,
-          })).sort();
-          if (files.length > 0) {
-            extensionCounts[ext] = files.length;
-          }
-        }
-
-        // Add a location entry for each extension type found
-        for (const [ext, count] of Object.entries(extensionCounts)) {
-          // Map extension to type
-          const type = ext === 'tsx' || ext === 'jsx' ? ext : ext;
-          locations.push({
-            path: dir,
-            fileCount: count,
-            pattern: `${dir}/**/*.${ext}`,
-            type: type as ComponentLocation['type'],
-          });
-        }
+    const extensions = ['tsx', 'jsx', 'vue', 'svelte'] as const;
+    const addComponents = async (dir: string) => {
+      const counts = await countExtensions(resolve(this.root, dir), extensions, [
+        '**/*.test.*', '**/*.spec.*', '**/*.stories.*', '**/node_modules/**',
+      ]);
+      for (const ext of extensions) {
+        const fileCount = counts.get(ext);
+        if (fileCount) locations.push({ path: dir, fileCount, pattern: `${dir}/**/*.${ext}`, type: ext });
       }
-    }
+    };
 
-    // If no standard JS dirs found, check src for any component files
-    if (locations.length === 0) {
-      const srcPath = resolve(this.root, 'src');
-      if (existsSync(srcPath)) {
-        const extensions = ['tsx', 'jsx', 'vue', 'svelte'];
-        const extensionCounts: Record<string, number> = {};
+    for (const dir of COMPONENT_DIRS) await addComponents(dir);
+    if (locations.length === 0) await addComponents('src');
 
-        for (const ext of extensions) {
-          const files = (await glob(`**/*.${ext}`, {
-            cwd: srcPath,
-            ignore: ['**/*.test.*', '**/*.spec.*', '**/*.stories.*', '**/node_modules/**'],
-            maxDepth: 8,
-          })).sort();
-          if (files.length > 0) {
-            extensionCounts[ext] = files.length;
-          }
-        }
-
-        // Add a location entry for each extension type found
-        for (const [ext, count] of Object.entries(extensionCounts)) {
-          const type = ext === 'tsx' || ext === 'jsx' ? ext : ext;
-          locations.push({
-            path: 'src',
-            fileCount: count,
-            pattern: `src/**/*.${ext}`,
-            type: type as ComponentLocation['type'],
-          });
-        }
-      }
-    }
-
-    // Check template directories for server-side frameworks
+    // Several frameworks can share a directory and even the same suffix.
+    // Scan each directory once, then emit in the original rule order.
+    const countsByDir = new Map<string, Map<string, number>>();
     for (const { dir, ext, type } of TEMPLATE_DIRS) {
-      const fullPath = resolve(this.root, dir);
-      if (existsSync(fullPath) && statSync(fullPath).isDirectory()) {
-        const files = (await glob(`**/*.${ext}`, {
-          cwd: fullPath,
-          ignore: ['**/node_modules/**', '**/vendor/**', '**/cache/**'],
-          maxDepth: 8,
-        })).sort();
-
-        if (files.length > 0) {
-          locations.push({
-            path: dir,
-            fileCount: files.length,
-            pattern: `${dir}/**/*.${ext}`,
-            type,
-          });
-        }
+      let counts = countsByDir.get(dir);
+      if (!counts) {
+        const suffixes = TEMPLATE_DIRS.filter(rule => rule.dir === dir).map(rule => rule.ext);
+        counts = await countExtensions(resolve(this.root, dir), suffixes, [
+          '**/node_modules/**', '**/vendor/**', '**/cache/**',
+        ]);
+        countsByDir.set(dir, counts);
       }
+      const fileCount = counts.get(ext);
+      if (fileCount) locations.push({ path: dir, fileCount, pattern: `${dir}/**/*.${ext}`, type });
     }
-
     return locations;
   }
 
   private async detectTokens(): Promise<TokenLocation[]> {
     const tokens: TokenLocation[] = [];
     const foundPaths = new Set<string>();
-
-    // Check predefined token patterns first
-    for (const { pattern, type, name } of TOKEN_PATTERNS) {
-      const files = (await glob(pattern, {
-        cwd: this.root,
-        ignore: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/vendor/**'],
-        maxDepth: 8,
-      })).sort();
-
-      for (const file of files) {
-        if (!foundPaths.has(file)) {
-          foundPaths.add(file);
-          tokens.push({
-            path: file,
-            type,
-            name,
-          });
-        }
-      }
+    const patterns = [...TOKEN_PATTERNS.map(rule => rule.pattern), '**/*.css', '**/*.scss'];
+    // A literal directory in a pattern can traverse a symlink that ** alone
+    // wouldn't follow. Only combine rules with the same directory prefix.
+    const groups = new Map<string, Set<string>>();
+    for (const pattern of patterns) {
+      const dir = posix.dirname(pattern);
+      const group = groups.get(dir) ?? new Set<string>();
+      group.add(pattern);
+      groups.set(dir, group);
     }
-
-    // Scan ALL CSS files for :root with CSS variables
-    const allCssFiles = (await glob('**/*.css', {
+    const matches = new Map<string, string[]>();
+    const options = {
       cwd: this.root,
       ignore: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/vendor/**', '**/*.min.css'],
       maxDepth: 8,
-    })).sort();
+    };
+    let scurry: Glob<typeof options>['scurry'] | undefined;
+    for (const [dir, group] of groups) {
+      // The token rules use literal filenames or simple suffix globs.
+      const names = [...group].map(pattern => posix.basename(pattern));
+      const scan = new Glob(posix.join(dir, `@(${names.join('|')})`), { ...options, scurry });
+      scurry = scan.scurry;
+      const files = (await scan.walk()).sort();
+      for (const pattern of group) {
+        const matcher = new Minimatch(pattern, { nocase: scan.nocase });
+        matches.set(pattern, files.filter(file => matcher.match(file)));
+      }
+    }
+    const matching = (pattern: string) => (matches.get(pattern) ?? []).filter(file => !foundPaths.has(file));
 
-    for (const file of allCssFiles) {
-      if (foundPaths.has(file)) continue;
+    // Named files take precedence over broad token globs and content inference.
+    for (const { pattern, type, name } of TOKEN_PATTERNS) {
+      for (const file of matching(pattern)) {
+        foundPaths.add(file);
+        tokens.push({ path: file, type, name });
+      }
+    }
 
+    // Check the remaining stylesheets for variable declarations.
+    for (const file of matching('**/*.css')) {
       try {
         const content = readFileSync(resolve(this.root, file), 'utf-8');
         // Check if file has :root with CSS variables
@@ -982,15 +951,7 @@ export class ProjectDetector {
     }
 
     // Also scan SCSS files for variables
-    const allScssFiles = (await glob('**/*.scss', {
-      cwd: this.root,
-      ignore: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/vendor/**'],
-      maxDepth: 8,
-    })).sort();
-
-    for (const file of allScssFiles) {
-      if (foundPaths.has(file)) continue;
-
+    for (const file of matching('**/*.scss')) {
       try {
         const content = readFileSync(resolve(this.root, file), 'utf-8');
         // Check if file has SCSS variables ($ prefix)
