@@ -909,7 +909,10 @@ export class ProjectDetector {
       // Preserve literal lookups (e.g. tailwind.config.js) in directories
       // where the process can access a known file but cannot list entries.
       const scan = new Glob([...group], { ...options, scurry });
-      scurry = scan.scurry;
+      // On case-insensitive filesystems an earlier wildcard can cache the
+      // on-disk spelling of a later literal (e.g. TailWind.config.JS).
+      // Keep those groups independent so paths match a standalone glob.
+      if (!scan.nocase) scurry = scan.scurry;
       const files = (await scan.walk()).sort();
       for (const pattern of group) {
         const matcher = new Minimatch(pattern, { nocase: scan.nocase });

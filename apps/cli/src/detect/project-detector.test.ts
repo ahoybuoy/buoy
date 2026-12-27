@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { glob } from 'glob';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ProjectDetector } from './project-detector.js';
 
@@ -82,6 +83,20 @@ describe('project file discovery', () => {
       }
     },
   );
+
+  it('preserves standalone glob spelling for literal paths after a wildcard scan', async () => {
+    for (const file of ['src/theme/index.ts', 'theme/InDeX.Js', 'TailWind.config.JS', 'tailwind.config.ts']) {
+      put(file);
+    }
+    // Literal paths may use the pattern's spelling on a case-insensitive
+    // volume. Use the filesystem's own glob behavior as the reference.
+    const expected: string[] = [];
+    for (const rule of ['**/theme/index.ts', '**/theme/index.js', 'tailwind.config.js', 'tailwind.config.ts']) {
+      expected.push(...(await glob(rule, { cwd: root })).sort());
+    }
+    const { tokens } = await new ProjectDetector(root).detect();
+    expect(tokens.map(token => token.path)).toEqual(expected);
+  });
 
   it('does not let an explicit tokens symlink add matches to the broader recursive rule', async () => {
     put('z-shared/tokens.json');
