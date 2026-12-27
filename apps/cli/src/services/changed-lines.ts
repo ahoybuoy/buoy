@@ -66,11 +66,13 @@ export function stagedChangedLines(projectRoot: string): Map<string, Set<number>
  */
 export function fileChangedLines(projectRoot: string, file: string): Set<number> | null {
   const rel = isAbsolute(file) ? relative(projectRoot, file) : file;
-  if (git(projectRoot, ["rev-parse", "--verify", "-q", "HEAD"]) === null) return null;
-  if (git(projectRoot, ["ls-files", "--error-unmatch", "--", rel]) === null) return null; // untracked
+  // A real hunk already proves the file is tracked and HEAD exists. Only
+  // distinguish unchanged from untracked when the diff has no entry.
   const diff = git(projectRoot, ["diff", "HEAD", "-U0", "--no-color", "--no-ext-diff", "--relative", "--", rel]);
   if (diff === null) return null;
-  return addedLinesFromDiff(diff).get(rel) ?? new Set<number>();
+  const lines = addedLinesFromDiff(diff).get(rel);
+  if (lines) return lines;
+  return git(projectRoot, ["ls-files", "--error-unmatch", "--", rel]) === null ? null : new Set<number>();
 }
 
 function repoPath(file: string): string {
@@ -83,19 +85,23 @@ function repoPath(file: string): string {
  * and its merge-base with HEAD is HEAD, which would hide every commit on the branch.
  */
 function branchPoint(projectRoot: string): string | null {
-  if (git(projectRoot, ["rev-parse", "--verify", "-q", "HEAD"]) === null) return null;
-  const current = git(projectRoot, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim();
-  const upstream = git(projectRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])?.trim();
-  // The configured name is exact: origin/releases/feature is not the upstream copy of `feature`.
-  const upstreamBranch = git(projectRoot, ["config", "--get", `branch.${current}.merge`])?.trim();
-  const ownUpstream = upstreamBranch === `refs/heads/${current}`;
+  const current = git(projectRoot, ["rev-parse", "--verify", "-q", "--abbrev-ref", "HEAD"])?.trim();
+  if (!current) return null;
   const bases = ["origin/HEAD", "origin/main", "origin/master", "main", "master"].filter((base) => base !== current);
-  if (upstream && !ownUpstream) bases.push(upstream);
   for (const base of bases) {
     // A merge-base equal to HEAD is a real answer: the branch has no commits of its own.
     // Trying the next ref could pick a stale local main and report other people's drift.
     const mergeBase = git(projectRoot, ["merge-base", "HEAD", base])?.trim();
     if (mergeBase) return mergeBase;
+  }
+  // Consult upstream only if no default ref worked. Compare the exact branch
+  // name so origin/releases/feature is not mistaken for a copy of feature.
+  const upstream = git(projectRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])?.trim();
+  if (upstream) {
+    const upstreamBranch = git(projectRoot, ["config", "--get", `branch.${current}.merge`])?.trim();
+    if (upstreamBranch !== `refs/heads/${current}`) {
+      return git(projectRoot, ["merge-base", "HEAD", upstream])?.trim() || "HEAD";
+    }
   }
   return "HEAD";
 }

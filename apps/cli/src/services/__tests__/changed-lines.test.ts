@@ -46,6 +46,31 @@ describe("addedLinesFromDiff", () => {
 });
 
 describe("changed lines in a real repository", () => {
+  it("distinguishes an unchanged tracked file from an untracked file and an unborn HEAD", () => {
+    const { dir, git } = repo();
+    const path = join(dir, "one.css");
+    writeFileSync(path, "a {}\n");
+    git("add", "one.css");
+    expect(fileChangedLines(dir, path)).toBeNull();
+    git("commit", "-q", "-m", "init");
+    expect(fileChangedLines(dir, path)).toEqual(new Set());
+    git("rm", "-q", "--cached", "one.css");
+    expect(fileChangedLines(dir, path)).toBeNull();
+  });
+
+  it("uses a differently named upstream when there is no default branch", () => {
+    const { dir, git } = repo();
+    git("branch", "-m", "feature");
+    writeFileSync(join(dir, "a.css"), "a {}\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    git("branch", "releases/feature");
+    git("branch", "--set-upstream-to=releases/feature");
+    writeFileSync(join(dir, "a.css"), "a {}\nb {}\n");
+    git("commit", "-qam", "edit");
+    expect(branchChangedLines(dir)?.get("a.css")).toEqual(new Set([2]));
+  });
+
   it("finds staged hunks and unstaged edits against HEAD", () => {
     const { dir, git } = repo();
     writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n}\n");
