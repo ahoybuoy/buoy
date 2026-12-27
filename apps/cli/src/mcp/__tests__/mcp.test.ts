@@ -49,6 +49,35 @@ describe("value matching", () => {
   it("treats rem and px as the same length at the default root size", () => {
     expect(findTokensByValue(tokens, "0.5rem").map((t) => t.name)).toEqual(["--space-2"]);
   });
+
+  it("never returns deprecated tokens as replacements", () => {
+    const withDeprecated = [
+      ...tokens,
+      { ...token("--color-legacy", { type: "color", hex: "#ffffff" }, "color"), metadata: { deprecated: true } },
+    ];
+    expect(findTokensByValue(withDeprecated, "#fff").map((t) => t.name)).toEqual(["--color-white"]);
+  });
+
+  it("ranks same-value colour tokens by the property's semantic role", () => {
+    const semantic = [
+      token("--color-border", { type: "color", hex: "#ffffff" }, "color"),
+      token("--color-bg", { type: "color", hex: "#ffffff" }, "color"),
+      token("--color-text", { type: "color", hex: "#ffffff" }, "color"),
+      token("--color-white", { type: "color", hex: "#ffffff" }, "color"),
+    ];
+    expect(findTokensByValue(semantic, "#fff", "color", "background-color").map((t) => t.name)[0]).toBe("--color-bg");
+    expect(findTokensByValue(semantic, "#fff", "color", "color").map((t) => t.name)[0]).toBe("--color-text");
+    expect(findTokensByValue(semantic, "#fff", "color", "border-color").map((t) => t.name)[0]).toBe("--color-border");
+    expect(findTokensByValue(semantic, "#fff", "color", "hover").map((t) => t.name)[0]).toBe("--color-white");
+  });
+
+  it("does not reorder non-colour matches when the property has no colour role", () => {
+    const sized = [
+      token("--space-2", { type: "spacing", value: 8, unit: "px" }, "spacing"),
+      token("--radius-md", { type: "raw", value: "8px" }, "border"),
+    ];
+    expect(findTokensByValue(sized, "8px", undefined, "padding").map((t) => t.name)).toEqual(["--space-2", "--radius-md"]);
+  });
 });
 
 describe("drift issues", () => {
@@ -73,6 +102,13 @@ describe("drift issues", () => {
     ]);
     expect(cssIssues[0].severity).toBe("warning");
     expect(cssIssues[2].severity).toBe("info");
+
+    const sameHex = [
+      token("--color-bg", { type: "color", hex: "#ffffff" }, "color"),
+      token("--color-text", { type: "color", hex: "#ffffff" }, "color"),
+    ];
+    expect(issuesFromSignals(extractFileSignals(".a { color: #fff; }\n", "src/a.css"), sameHex)[0]?.suggested).toBe("var(--color-text)");
+    expect(issuesFromSignals(extractFileSignals(".a { background-color: #fff; }\n", "src/a.css"), sameHex)[0]?.suggested).toBe("var(--color-bg)");
 
     const tsx = 'export const A = () => <div style={{ color: "#1a73e8", padding: 8 }} />;\n';
     const tsxIssues = issuesFromSignals(extractFileSignals(tsx, "src/A.tsx"), tokens);

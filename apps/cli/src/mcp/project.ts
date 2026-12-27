@@ -14,7 +14,7 @@ import { DriftAnalysisService } from "../services/drift-analysis.js";
 import { filterScannableFiles } from "../commands/check.js";
 import { applyFileIgnoreRules, checkFiles } from "./file-check.js";
 import type { DesignToken, DriftSignal } from "@buoy-design/core";
-import { canonicalColor } from "@buoy-design/core";
+import { canonicalColor, propertyColorRole, tokenColorRole } from "@buoy-design/core";
 
 export interface ProjectContext {
   config: BuoyConfig;
@@ -98,12 +98,26 @@ function comparableValue(value: string): string {
   return px === 0 ? "0" : `${px}px`;
 }
 
-export function findTokensByValue(tokens: DesignToken[], value: string, category?: string): TokenSummary[] {
+function colorRoleRank(token: DesignToken, property?: string): number {
+  if (!property) return 0;
+  const wanted = propertyColorRole(property);
+  if (wanted === "unknown") return 0;
+  const role = tokenColorRole(token);
+  if (role === wanted) return 0;
+  if (role === "unknown") return 1;
+  return 2;
+}
+
+export function findTokensByValue(tokens: DesignToken[], value: string, category?: string, property?: string): TokenSummary[] {
   const wanted = comparableValue(value);
-  return tokens
+  const matches = tokens
+    .filter((t) => !t.metadata?.deprecated)
     .filter((t) => !category || t.category === category)
-    .filter((t) => comparableValue(formatTokenValue(t)) === wanted)
-    .map(summarizeToken);
+    .filter((t) => comparableValue(formatTokenValue(t)) === wanted);
+  if (property && propertyColorRole(property) !== "unknown") {
+    matches.sort((a, b) => colorRoleRank(a, property) - colorRoleRank(b, property) || a.name.localeCompare(b.name));
+  }
+  return matches.map(summarizeToken);
 }
 
 export async function scanTokens(project: ProjectContext): Promise<DesignToken[]> {

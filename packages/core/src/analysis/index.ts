@@ -14,7 +14,10 @@ export {
   tokenSuggestionKey,
   propertySizeFamily,
   tokenSizeFamily,
+  propertyColorRole,
+  tokenColorRole,
   type SizeFamily,
+  type ColorRole,
   type TokenSuggestion,
 } from "./token-suggestions.js";
 

@@ -382,6 +382,31 @@ describe("TokenScanner", () => {
 
       expect(result.items[0]!.metadata.description).toBe("Main brand color");
     });
+
+    it("marks string and group-level $deprecated tokens as deprecated", async () => {
+      vol.fromJSON({
+        "/project/tokens/deprecated.json": JSON.stringify({
+          color: {
+            $deprecated: true,
+            oldBlue: { $value: "#0000ff", $type: "color" },
+            kept: { $value: "#111111", $type: "color", $deprecated: false },
+            gone: { $value: "#222222", $type: "color", $deprecated: "Use color.kept" },
+          },
+        }),
+      });
+
+      const scanner = new TokenScanner({
+        projectRoot: "/project",
+        files: ["tokens/**/*.json"],
+      });
+
+      const result = await scanner.scan();
+      const byName = Object.fromEntries(result.items.map((t) => [t.name, t]));
+      expect(byName["color.oldBlue"]!.metadata.deprecated).toBe(true);
+      expect(byName["color.kept"]!.metadata.deprecated).toBeUndefined();
+      expect(byName["color.gone"]!.metadata.deprecated).toBe(true);
+      expect(byName["color.gone"]!.metadata.deprecationReason).toBe("Use color.kept");
+    });
   });
 
   describe("SCSS variable parsing", () => {
