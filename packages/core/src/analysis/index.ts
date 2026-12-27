@@ -119,6 +119,20 @@ export {
   type StringLiteral,
 } from "./string-literals.js";
 export {
+  formatVocabularyAnnotation,
+  formatVocabularyFix,
+  formatVocabularyFixFromAnnotation,
+  formatVocabularyFixIntro,
+  formatVocabularyFixMarkdown,
+  inferVocabularyKind,
+  vocabularyKindForAnnotation,
+  propertyVocabularyKind,
+  parseVocabularyAnnotation,
+  vocabularyKind,
+  type VocabularyFix,
+} from "./vocabulary.js";
+
+export {
   commentText,
   commentIntent,
   classifyIntentText,

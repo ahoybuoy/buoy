@@ -1,6 +1,6 @@
 import chalk, { type ChalkInstance } from 'chalk';
 import Table from 'cli-table3';
-import type { Component, DesignToken, DriftSignal, Severity } from '@buoy-design/core';
+import { formatVocabularyFixFromAnnotation, vocabularyKindForAnnotation, type Component, type DesignToken, type DriftSignal, type Severity } from '@buoy-design/core';
 import { sortDriftsBySeverity } from '../services/drift-analysis.js';
 
 // Severity colors
@@ -292,21 +292,35 @@ export function formatDriftList(drifts: DriftSignal[]): string {
   return lines.join('\n');
 }
 
+/**
+ * A drift message without its quoted names, for choosing generic advice: a
+ * size value on `Component "colorPicker"` is not a colour.
+ */
+function messageWithoutNames(message: string): string {
+  return message.replace(/"[^"]*"/g, '');
+}
+
 // Get specific action items for a drift signal
 function getActionItems(drift: DriftSignal): string[] {
   const actions: string[] = [];
 
   switch (drift.type) {
-    case 'hardcoded-value':
-      if (drift.message.includes('color')) {
-        actions.push('Replace hardcoded colors with design tokens');
-        actions.push('Example: Change #3b82f6 → var(--color-primary) or theme.colors.primary');
+    case 'hardcoded-value': {
+      const tokenSuggs = drift.details?.tokenSuggestions;
+      if (tokenSuggs?.length) {
+        for (const suggestion of tokenSuggs) {
+          actions.push(formatVocabularyFixFromAnnotation(suggestion, vocabularyKindForAnnotation(drift, suggestion)));
+        }
+      } else if (messageWithoutNames(drift.message).includes('color')) {
+        actions.push('Harmonize hardcoded colors to tokens in the system');
+        actions.push('Example: Harmonize this color to the token: #3b82f6 → var(--color-primary)');
         actions.push('If no token exists, add it to your design system first');
       } else {
-        actions.push('Replace hardcoded values with spacing/size tokens');
-        actions.push('Example: Change 16px → var(--spacing-4) or theme.spacing.md');
+        actions.push('Harmonize hardcoded sizes to the spacing or type scale');
+        actions.push('Example: Harmonize this spacing to the scale: 16px → var(--spacing-4)');
       }
       break;
+    }
 
     case 'naming-inconsistency':
       if (drift.details.relatedComponents) {
@@ -495,19 +509,22 @@ export function formatAgent(drifts: DriftSignal[]): string {
       // Generate specific fix suggestion
       let fix = '';
       if (drift.type === 'hardcoded-value') {
-        if (drift.message.includes('color')) {
+        const tokenSuggs = drift.details?.tokenSuggestions;
+        if (tokenSuggs?.length) {
+          fix = tokenSuggs.map((s) => formatVocabularyFixFromAnnotation(s, vocabularyKindForAnnotation(drift, s))).join('; ');
+        } else if (messageWithoutNames(drift.message).includes('color')) {
           const match = drift.message.match(/#[0-9a-fA-F]{3,8}/);
           if (match) {
-            fix = `Replace ${match[0]} with design token (e.g., bg-muted, text-primary)`;
+            fix = `Harmonize this color to a token in the system (e.g. ${match[0]} → bg-muted or text-primary)`;
           } else {
-            fix = 'Replace hardcoded color with design token';
+            fix = 'Harmonize this color to a token in the system';
           }
-        } else if (drift.message.includes('spacing')) {
-          fix = 'Replace arbitrary spacing with theme value (e.g., p-4, gap-2)';
-        } else if (drift.message.includes('size')) {
-          fix = 'Replace arbitrary size with theme value (e.g., w-full, h-10)';
+        } else if (messageWithoutNames(drift.message).includes('spacing')) {
+          fix = 'Harmonize this spacing to the scale (e.g. p-4, gap-2)';
+        } else if (messageWithoutNames(drift.message).includes('size')) {
+          fix = 'Harmonize this size to the scale (e.g. w-full, h-10)';
         } else {
-          fix = 'Replace arbitrary value with design token';
+          fix = 'Harmonize this value to a token in the system';
         }
       } else if (drift.type === 'semantic-mismatch') {
         fix = `Standardize prop type: ${drift.details.actual} → ${drift.details.expected}`;
