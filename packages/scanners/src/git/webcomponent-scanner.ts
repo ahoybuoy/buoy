@@ -2,7 +2,6 @@ import { SignalAwareScanner, ScanResult, ScannerConfig } from '../base/index.js'
 import type { Component, PropDefinition } from '@buoy-design/core';
 import { createComponentId } from '@buoy-design/core';
 import * as ts from 'typescript';
-import { readFileSync } from 'fs';
 import { relative } from 'path';
 import {
   createScannerSignalCollector,
@@ -112,7 +111,7 @@ export class WebComponentScanner extends SignalAwareScanner<Component, WebCompon
   }
 
   private async parseFile(filePath: string): Promise<Component[]> {
-    const content = readFileSync(filePath, 'utf-8');
+    const content = this.readProjectFileSync(filePath);
     const sourceFile = ts.createSourceFile(
       filePath,
       content,

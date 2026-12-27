@@ -3,7 +3,8 @@ import type { DesignToken, DriftSignal, TokenSource } from '@buoy-design/core';
 import { createTokenId } from '@buoy-design/core';
 import { TailwindConfigParser } from './config-parser.js';
 import { ArbitraryValueDetector, type ArbitraryValueJudge } from './arbitrary-detector.js';
-import { readFileSync, existsSync } from 'fs';
+import { existsSync } from 'fs';
+import { readContainedFileSync } from '../base/containment.js';
 import { resolve, dirname, join } from 'path';
 import { glob } from 'glob';
 import {
@@ -253,7 +254,7 @@ export class TailwindScanner {
           // Also extract token references from var() usage (Tailwind v4 implicit tokens)
           const fullPath = resolve(this.config.projectRoot, parsed.configPath);
           try {
-            const content = readFileSync(fullPath, 'utf-8');
+            const content = readContainedFileSync(this.config.projectRoot, fullPath);
             const relativePath = parsed.configPath;
             const source: TokenSource = { type: 'css', path: relativePath };
             const tokenReferences = this.extractTokenReferences(content, source);
@@ -429,7 +430,7 @@ export class TailwindScanner {
         })).sort();
 
         for (const file of files) {
-          const content = readFileSync(file, 'utf-8');
+          const content = readContainedFileSync(this.config.projectRoot, file);
           const relativePath = file.replace(this.config.projectRoot + '/', '');
           this.extractSemanticTokensFromContent(content, relativePath, tokenMap);
         }
@@ -652,7 +653,7 @@ export class TailwindScanner {
   private async extractAdditionalThemeVariants(configPath: string): Promise<DesignToken[]> {
     try {
       const fullPath = resolve(this.config.projectRoot, configPath);
-      const content = readFileSync(fullPath, 'utf-8');
+      const content = readContainedFileSync(this.config.projectRoot, fullPath);
       const relativePath = configPath;
 
       const source: TokenSource = {
@@ -701,7 +702,7 @@ export class TailwindScanner {
         })).sort();
 
         for (const file of files) {
-          const content = readFileSync(file, 'utf-8');
+          const content = readContainedFileSync(this.config.projectRoot, file);
 
           // Check if this is a Tailwind v4 CSS file
           if (this.isTailwindV4CSSFile(content)) {
@@ -823,7 +824,7 @@ export class TailwindScanner {
       visited.add(resolvedPath);
 
       try {
-        const importedContent = readFileSync(resolvedPath, 'utf-8');
+        const importedContent = readContainedFileSync(this.config.projectRoot, resolvedPath);
         const relativePath = resolvedPath.replace(this.config.projectRoot + '/', '');
 
         const source: TokenSource = {
@@ -1464,7 +1465,7 @@ export class TailwindScanner {
         })).sort();
 
         for (const file of files) {
-          const content = readFileSync(file, 'utf-8');
+          const content = readContainedFileSync(this.config.projectRoot, file);
           const relativePath = file.replace(this.config.projectRoot + '/', '');
           const classData = this.extractClassDataFromFile(content, relativePath);
           if (classData.classStrings.length > 0 || classData.cvaVariants.length > 0) {
@@ -1906,7 +1907,7 @@ export class TailwindScanner {
 
         for (const file of files) {
           try {
-            const content = readFileSync(file, 'utf-8');
+            const content = readContainedFileSync(this.config.projectRoot, file);
             const relativePath = file.replace(this.config.projectRoot + '/', '');
             const fileUsages = this.extractApplyDirectivesFromFile(content, relativePath);
             usages.push(...fileUsages);

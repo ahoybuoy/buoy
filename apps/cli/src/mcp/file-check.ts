@@ -8,8 +8,8 @@
  * looks each value up in the repo's tokens.
  */
 import { minimatch } from "minimatch";
-import { readFile } from "node:fs/promises";
-import { isAbsolute, join, relative } from "node:path";
+import { readFile, realpath } from "node:fs/promises";
+import { isAbsolute, join, relative, sep } from "node:path";
 import type { DesignToken } from "@buoy-design/core";
 import { fixedValueTokens } from "@buoy-design/core";
 import {
@@ -405,7 +405,17 @@ export async function checkFiles(files: string[], projectRoot: string, tokens: D
     const rel = relative(projectRoot, abs) || file;
     let content: string;
     try {
-      content = await readFile(abs, "utf8");
+      const rootReal = await realpath(projectRoot);
+      const fileReal = await realpath(abs);
+      const inside = relative(rootReal, fileReal);
+      if (
+        inside === ".." ||
+        inside.startsWith(`..${sep}`) ||
+        isAbsolute(inside)
+      ) {
+        continue; // symlink or path escaped the project root
+      }
+      content = await readFile(fileReal, "utf8");
     } catch {
       continue; // deleted or unreadable: nothing to check
     }

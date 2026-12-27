@@ -6,7 +6,6 @@ import type {
   HardcodedValue,
 } from "@buoy-design/core";
 import { createComponentId } from "@buoy-design/core";
-import { readFile } from "fs/promises";
 import { relative, basename, dirname } from "path";
 import {
   extractBalancedBraces,
@@ -59,7 +58,7 @@ export class SvelteComponentScanner extends SignalAwareScanner<
   }
 
   private async parseFile(filePath: string): Promise<Component[]> {
-    const content = await readFile(filePath, "utf-8");
+    const content = await this.readProjectFile(filePath);
     const relativePath = relative(this.config.projectRoot, filePath);
 
     // Create signal collector for this file

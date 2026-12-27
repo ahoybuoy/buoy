@@ -72,3 +72,28 @@ Quick Start:
 // Re-export config utilities for user config files
 export { defineConfig } from "./config/schema.js";
 export type { BuoyConfig } from "./config/schema.js";
+
+// Scan / drift engine for non-CLI hosts (Apify Actor, services)
+export {
+  DriftAnalysisService,
+  calculateDriftSummary,
+  OPT_IN_DRIFT_TYPES,
+  ScanOrchestrator,
+  buildAutoConfig,
+  BuoyConfigSchema,
+  driftHealthCounts,
+  checkFiles,
+  extractFileSignals,
+  issuesFromSignals,
+  applyFileIgnoreRules,
+  findTokensByValue,
+  summarizeToken,
+  toIssue,
+} from "./engine.js";
+export type {
+  DriftAnalysisOptions,
+  DriftAnalysisResult,
+  FileIssue,
+  DriftIssue,
+  TokenSummary,
+} from "./engine.js";

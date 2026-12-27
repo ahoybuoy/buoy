@@ -1,0 +1,68 @@
+{
+  "title": "Buoy Design Drift Auditor",
+  "description": "Shallow-clone a public GitHub repository and run Buoy's design-system drift engine. The Actor never installs or executes the target repository.",
+  "type": "object",
+  "schemaVersion": 1,
+  "required": ["repositoryUrl"],
+  "properties": {
+    "repositoryUrl": {
+      "title": "GitHub repository URL",
+      "type": "string",
+      "description": "Public HTTPS GitHub URL, for example https://github.com/owner/repo. SSH, HTTP, local paths, and non-GitHub hosts are rejected.",
+      "editor": "textfield",
+      "prefill": "https://github.com/ahoybuoy/buoy"
+    },
+    "ref": {
+      "title": "Branch or tag",
+      "type": "string",
+      "description": "Optional branch or tag to clone. Defaults to the repository default branch.",
+      "editor": "textfield"
+    },
+    "subpath": {
+      "title": "Subpath",
+      "type": "string",
+      "description": "Optional directory inside the repository to scan, for monorepos. Must be a relative path with no '..' segments.",
+      "editor": "textfield"
+    },
+    "maxFiles": {
+      "title": "Max files",
+      "type": "integer",
+      "description": "Refuse the scan if the checkout contains more scannable source files than this limit.",
+      "editor": "number",
+      "default": 4000
+    },
+    "includeFixes": {
+      "title": "Include fix suggestions",
+      "type": "boolean",
+      "description": "When true, emit token and line-level fix suggestions alongside drift findings.",
+      "editor": "checkbox",
+      "default": true
+    },
+    "monitorKey": {
+      "title": "Monitor key",
+      "type": "string",
+      "description": "Stable key for scheduled runs. The Actor stores the latest findings under this key and can flag newly introduced drift.",
+      "editor": "textfield",
+      "sectionCaption": "Monitoring and overrides"
+    },
+    "diffMode": {
+      "title": "Diff mode",
+      "type": "boolean",
+      "description": "When true and monitorKey is set, dataset drift items contain only findings that were not present on the previous run.",
+      "editor": "checkbox",
+      "default": false
+    },
+    "config": {
+      "title": "Buoy config overrides",
+      "type": "object",
+      "description": "Optional Buoy config JSON merged over the repository's YAML/JSON config. Executable buoy.config.js files in the target repo are ignored.",
+      "editor": "json"
+    },
+    "tokens": {
+      "title": "Inline tokens",
+      "type": "object",
+      "description": "Optional design-token JSON used when the repository has no token files, or to override them.",
+      "editor": "json"
+    }
+  }
+}

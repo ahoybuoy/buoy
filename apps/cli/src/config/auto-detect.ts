@@ -1,7 +1,7 @@
 // apps/cli/src/config/auto-detect.ts
 import { basename, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readContainedFile } from '../scan/containment.js';
 import { glob } from 'glob';
 import { isVendoredPath } from '@buoy-design/core';
 import { detectFrameworks, type DetectedFramework } from '../detect/frameworks.js';
@@ -27,7 +27,8 @@ export async function detectMonorepo(projectRoot: string): Promise<MonorepoInfo 
   const pnpmWorkspacePath = resolve(projectRoot, 'pnpm-workspace.yaml');
   if (existsSync(pnpmWorkspacePath)) {
     try {
-      const content = await readFile(pnpmWorkspacePath, 'utf-8');
+      const content = await readContainedFile(projectRoot, pnpmWorkspacePath, 'utf-8');
+      if (content === null) throw new Error('pnpm-workspace.yaml escaped project root');
       // Simple YAML parsing for packages: array
       const packagesMatch = content.match(/packages:\s*\n((?:\s+-\s+[^\n]+\n?)+)/);
       if (packagesMatch && packagesMatch[1]) {
@@ -51,7 +52,9 @@ export async function detectMonorepo(projectRoot: string): Promise<MonorepoInfo 
   const lernaPath = resolve(projectRoot, 'lerna.json');
   if (existsSync(lernaPath)) {
     try {
-      const content = JSON.parse(await readFile(lernaPath, 'utf-8'));
+      const raw = await readContainedFile(projectRoot, lernaPath, 'utf-8');
+      if (raw === null) throw new Error('lerna.json escaped project root');
+      const content = JSON.parse(raw);
       if (content.packages) {
         return { type: 'lerna', patterns: content.packages };
       }
@@ -77,7 +80,9 @@ export async function detectMonorepo(projectRoot: string): Promise<MonorepoInfo 
   const pkgPath = resolve(projectRoot, 'package.json');
   if (existsSync(pkgPath)) {
     try {
-      const content = JSON.parse(await readFile(pkgPath, 'utf-8'));
+      const raw = await readContainedFile(projectRoot, pkgPath, 'utf-8');
+      if (raw === null) throw new Error('package.json escaped project root');
+      const content = JSON.parse(raw);
       if (content.workspaces) {
         const patterns = Array.isArray(content.workspaces)
           ? content.workspaces
@@ -114,7 +119,9 @@ async function detectNestedFrontend(projectRoot: string): Promise<NestedFrontend
     // Check if the directory has a package.json with a frontend framework
     if (existsSync(pkgPath)) {
       try {
-        const content = JSON.parse(await readFile(pkgPath, 'utf-8'));
+        const raw = await readContainedFile(projectRoot, pkgPath, 'utf-8');
+        if (raw === null) continue;
+        const content = JSON.parse(raw);
         const deps = { ...content.dependencies, ...content.devDependencies };
 
         // Check for common frontend framework indicators
@@ -548,9 +555,9 @@ export async function findTokenFiles(projectRoot: string): Promise<string[]> {
     for (const file of matches) {
       // Check if this file contains @theme blocks or CSS custom properties
       try {
-        const { readFile } = await import('fs/promises');
         const { resolve } = await import('path');
-        const content = await readFile(resolve(projectRoot, file), 'utf-8');
+        const content = await readContainedFile(projectRoot, resolve(projectRoot, file), 'utf-8');
+        if (content === null) continue;
 
         // Check for Tailwind v4 @theme blocks or CSS custom properties in :root
         if (/@theme\s+(inline\s+)?{/.test(content) || /:root\s*{[^}]*--[a-zA-Z]/.test(content)) {
@@ -573,7 +580,8 @@ export async function findTokenFiles(projectRoot: string): Promise<string[]> {
   for (const file of allCssFiles) {
     if (found.includes(file)) continue;
     try {
-      const content = await readFile(resolve(projectRoot, file), 'utf-8');
+      const content = await readContainedFile(projectRoot, resolve(projectRoot, file), 'utf-8');
+      if (content === null) continue;
       // Check for :root with CSS custom properties (at least 3 to filter noise)
       if (/:root\s*{/.test(content)) {
         const varMatches = content.match(/--[\w-]+\s*:/g);

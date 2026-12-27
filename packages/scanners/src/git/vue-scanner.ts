@@ -1,7 +1,6 @@
 import { SignalAwareScanner, ScanResult, ScannerConfig } from "../base/index.js";
 import type { Component, PropDefinition, VueSource, HardcodedValue } from "@buoy-design/core";
 import { createComponentId } from "@buoy-design/core";
-import { readFile } from "fs/promises";
 import { relative, basename, dirname, resolve } from "path";
 import {
   extractBalancedBraces,
@@ -144,7 +143,7 @@ export class VueComponentScanner extends SignalAwareScanner<Component, VueScanne
     try {
       const pkgPath = resolve(this.config.projectRoot, "package.json");
       if (existsSync(pkgPath)) {
-        const pkg = JSON.parse(await readFile(pkgPath, "utf-8"));
+        const pkg = JSON.parse(await this.readProjectFile(pkgPath));
         version = pkg.dependencies?.nuxt || pkg.devDependencies?.nuxt;
       }
     } catch {
@@ -354,7 +353,7 @@ export class VueComponentScanner extends SignalAwareScanner<Component, VueScanne
   }
 
   private async parseFile(filePath: string): Promise<Component[]> {
-    const content = await readFile(filePath, "utf-8");
+    const content = await this.readProjectFile(filePath);
     const relativePath = relative(this.config.projectRoot, filePath);
 
     // Handle TSX files with defineComponent (Vue TSX pattern)
@@ -1072,7 +1071,7 @@ export class VueComponentScanner extends SignalAwareScanner<Component, VueScanne
     }
 
     try {
-      const tsContent = await readFile(tsFilePath, "utf-8");
+      const tsContent = await this.readProjectFile(tsFilePath);
       if (isDefaultImport) {
         return this.parseDefaultExportPropsFile(tsContent);
       }

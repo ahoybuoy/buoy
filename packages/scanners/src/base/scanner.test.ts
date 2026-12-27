@@ -192,6 +192,39 @@ describe('Base Scanner', () => {
       expect(result.missing).toHaveLength(1);
       expect(result.missing[0]).toBe('tokens/*.json');
     });
+
+    it('rejects glob patterns and files that escape the project root', async () => {
+      vol.fromJSON({
+        '/project/src/index.ts': 'export {}',
+        '/outside/secret.ts': 'export const leaked = true',
+      });
+
+      const escaped = await validateFilePaths(
+        ['../outside/*.ts', '/outside/secret.ts'],
+        '/project',
+      );
+      expect(escaped.valid).toHaveLength(0);
+      expect(escaped.missing).toEqual(
+        expect.arrayContaining(['../outside/*.ts', '/outside/secret.ts']),
+      );
+    });
+  });
+
+  describe('project root containment', () => {
+    it('does not scan include patterns that escape the project root', async () => {
+      vol.fromJSON({
+        '/project/src/Keep.ts': 'export {}',
+        '/outside/Leak.ts': 'export {}',
+      });
+
+      const scanner = new TestScanner({
+        projectRoot: '/project',
+        include: ['src/**/*.ts', '../outside/*.ts'],
+      });
+      const result = await scanner.scan();
+      expect(result.items.some((item) => item.includes('Leak.ts'))).toBe(false);
+      expect(result.items.some((item) => item.includes('Keep.ts'))).toBe(true);
+    });
   });
 
   describe('parallel processing', () => {

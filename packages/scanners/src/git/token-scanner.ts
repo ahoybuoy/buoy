@@ -17,8 +17,43 @@ import type {
 } from "@buoy-design/core";
 import { createTokenId, isDesignValueLiteral, isVendoredPath, tokenValueKey } from "@buoy-design/core";
 import { glob } from "glob";
-import { readFile } from "fs/promises";
-import { relative, extname } from "path";
+import { readFile, realpath } from "fs/promises";
+import { extname, isAbsolute, relative, resolve, sep } from "path";
+
+function isPathInsideRoot(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return (
+    rel === "" ||
+    (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+  );
+}
+
+function isUnsafeTokenPattern(pattern: string, projectRoot: string): boolean {
+  if (!pattern || pattern.includes("\0")) return true;
+  const normalized = pattern.replace(/\\/g, "/");
+  if (normalized.split("/").includes("..")) return true;
+  if (
+    isAbsolute(pattern) ||
+    pattern.startsWith("\\\\") ||
+    /^[A-Za-z]:[\\/]/.test(pattern)
+  ) {
+    return !isPathInsideRoot(resolve(projectRoot), resolve(pattern));
+  }
+  return false;
+}
+
+async function containedRealpath(
+  projectRoot: string,
+  filePath: string,
+): Promise<string | null> {
+  try {
+    const rootReal = await realpath(projectRoot);
+    const fileReal = await realpath(filePath);
+    return isPathInsideRoot(rootReal, fileReal) ? fileReal : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The same CSS custom property or Sass variable with the same values in
@@ -92,13 +127,40 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
       usedExplicitFiles = true;
       // Scan explicitly configured files
       for (const pattern of this.config.files) {
+        if (isUnsafeTokenPattern(pattern, this.config.projectRoot)) {
+          const warning = `Token file pattern '${pattern}' escapes the project root and was ignored.`;
+          console.warn(`[buoy:token-scanner] ${warning}`);
+          errors.push({
+            file: pattern,
+            message: warning,
+            code: "TOKEN_FILE_OUTSIDE_ROOT",
+          });
+          continue;
+        }
+
         const matches = (await glob(pattern, {
           cwd: this.config.projectRoot,
           absolute: true,
+          follow: true,
         })).sort();
 
-        // Warn if configured pattern matches no files
-        if (matches.length === 0) {
+        const contained: string[] = [];
+        let escaped = 0;
+        for (const match of matches) {
+          const real = await containedRealpath(this.config.projectRoot, match);
+          if (real) contained.push(real);
+          else escaped += 1;
+        }
+
+        if (escaped > 0 && contained.length === 0) {
+          const warning = `Token file pattern '${pattern}' resolved outside the project root and was ignored.`;
+          console.warn(`[buoy:token-scanner] ${warning}`);
+          errors.push({
+            file: pattern,
+            message: warning,
+            code: "TOKEN_FILE_OUTSIDE_ROOT",
+          });
+        } else if (contained.length === 0) {
           const warning = `Token file pattern '${pattern}' did not match any files. Check that the path is correct.`;
           console.warn(`[buoy:token-scanner] ${warning}`);
           errors.push({
@@ -108,7 +170,7 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
           });
         }
 
-        filesToScan.push(...matches);
+        filesToScan.push(...contained);
       }
 
       // Also discover CSS/SCSS files with custom properties that weren't
@@ -135,8 +197,14 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
       filesToScan = [...new Set([...filesToScan, ...defaultFiles])];
     }
 
-    // Deduplicate files
-    filesToScan = [...new Set(filesToScan)];
+    // Deduplicate files and drop anything whose realpath escaped the root
+    // (absolute globs, `../` segments, or symlinks inside the checkout).
+    const containedFiles: string[] = [];
+    for (const file of [...new Set(filesToScan)]) {
+      const real = await containedRealpath(this.config.projectRoot, file);
+      if (real) containedFiles.push(real);
+    }
+    filesToScan = containedFiles;
 
     // Check cache for all files if caching is enabled
     let filesToProcess = filesToScan;
@@ -384,7 +452,7 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
     const filesWithTokens: string[] = [];
     for (const filePath of [...new Set(allCandidates)]) {
       try {
-        const content = await readFile(filePath, "utf-8");
+        const content = await this.readContainedFile(filePath);
         // Check for CSS custom properties (--variable-name: value)
         if (/--[a-zA-Z][\w-]*\s*:/.test(content)) {
           filesWithTokens.push(filePath);
@@ -397,8 +465,18 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
     return filesWithTokens;
   }
 
+  private async readContainedFile(filePath: string): Promise<string> {
+    const real = await containedRealpath(this.config.projectRoot, filePath);
+    if (!real) {
+      throw new Error(
+        `Refusing to read token file outside project root: ${filePath}`,
+      );
+    }
+    return readFile(real, "utf-8");
+  }
+
   private async parseJsonTokenFile(filePath: string): Promise<DesignToken[]> {
-    const content = await readFile(filePath, "utf-8");
+    const content = await this.readContainedFile(filePath);
     const data = JSON.parse(content);
     const relativePath = relative(this.config.projectRoot, filePath);
     const tokens: DesignToken[] = [];
@@ -595,7 +673,7 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
   }
 
   private async parseCssVariables(filePath: string): Promise<DesignToken[]> {
-    const content = await readFile(filePath, "utf-8");
+    const content = await this.readContainedFile(filePath);
     const relativePath = relative(this.config.projectRoot, filePath);
     const tokens: DesignToken[] = [];
 
@@ -681,7 +759,7 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
    * .astro, .vue, .svelte, and .html files.
    */
   private async parseEmbeddedStyleTokens(filePath: string): Promise<DesignToken[]> {
-    const content = await readFile(filePath, "utf-8");
+    const content = await this.readContainedFile(filePath);
     const relativePath = relative(this.config.projectRoot, filePath);
     const tokens: DesignToken[] = [];
 
@@ -1081,7 +1159,7 @@ export class TokenScanner extends Scanner<DesignToken, TokenScannerConfig> {
   private async parseTypeScriptUnionTypes(
     filePath: string,
   ): Promise<DesignToken[]> {
-    const content = await readFile(filePath, "utf-8");
+    const content = await this.readContainedFile(filePath);
     const relativePath = relative(this.config.projectRoot, filePath);
     const tokens: DesignToken[] = [];
 

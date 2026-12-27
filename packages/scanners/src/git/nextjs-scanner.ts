@@ -6,8 +6,7 @@ import type {
 } from "@buoy-design/core";
 import { createComponentId } from "@buoy-design/core";
 import * as ts from "typescript";
-import { readFile } from "fs/promises";
-import { readFileSync, existsSync, statSync } from "fs";
+import { existsSync, statSync } from "fs";
 import { relative, join, dirname, basename } from "path";
 import { glob } from "glob";
 import {
@@ -342,7 +341,7 @@ export class NextJSScanner extends SignalAwareScanner<Component, NextJSScannerCo
    * Parse a single file for components
    */
   private async parseFile(filePath: string): Promise<Component[]> {
-    const content = await readFile(filePath, "utf-8");
+    const content = await this.readProjectFile(filePath);
     const relativePath = relative(this.config.projectRoot, filePath);
 
     // Determine if this is a client or server component
@@ -1109,7 +1108,7 @@ export class NextJSScanner extends SignalAwareScanner<Component, NextJSScannerCo
    */
   private analyzeCSSModule(filePath: string): CSSModuleAnalysis | null {
     try {
-      const content = readFileSync(filePath, "utf-8");
+      const content = this.readProjectFileSync(filePath);
       const relativePath = relative(this.config.projectRoot, filePath);
 
       const analysis: CSSModuleAnalysis = {
@@ -1188,7 +1187,7 @@ export class NextJSScanner extends SignalAwareScanner<Component, NextJSScannerCo
       })).sort();
 
       for (const file of files) {
-        const content = await readFile(file, "utf-8");
+        const content = await this.readProjectFile(file);
         const relativePath = relative(this.config.projectRoot, file);
 
         // Check if file imports next/image

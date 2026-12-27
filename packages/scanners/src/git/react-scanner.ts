@@ -8,7 +8,6 @@ import type {
 import { createComponentId } from "@buoy-design/core";
 import * as ts from "typescript";
 import { literalValues, type LiteralValue } from "../signals/extractors/jsx-values.js";
-import { readFile } from "fs/promises";
 import { relative } from "path";
 import {
   createScannerSignalCollector,
@@ -371,7 +370,7 @@ export class ReactComponentScanner extends SignalAwareScanner<
   }
 
   private async parseFile(filePath: string): Promise<Component[]> {
-    const content = await readFile(filePath, "utf-8");
+    const content = await this.readProjectFile(filePath);
     // Determine script kind based on file extension
     // Use JSX for .js files too since they may contain JSX (common in older React codebases)
     let scriptKind: ts.ScriptKind;

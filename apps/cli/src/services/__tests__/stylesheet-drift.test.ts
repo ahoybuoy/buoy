@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DesignToken } from "@buoy-design/core";
@@ -68,6 +68,19 @@ describe("stylesheet file names", () => {
     writeFileSync(join(root, "src", "Card.Vue"), "<template><div/></template>\n<style>\n.b { color: #654321; }\n</style>\n");
     const issues = await checkStylesheets(root, []);
     expect(issues.map((i) => [i.file, i.current])).toEqual([["src/Card.Vue", "#654321"], ["src/THEME.CSS", "#123456"]]);
+  });
+
+  it("skips a stylesheet symlink that resolves outside the project root", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "buoy-css-out-"));
+    const root = mkdtempSync(join(tmpdir(), "buoy-css-link-"));
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(outside, "secret.css"), ".leak { color: #c0ffee; }\n");
+    writeFileSync(join(root, "src", "keep.css"), ".keep { color: #123456; }\n");
+    symlinkSync(join(outside, "secret.css"), join(root, "src", "leak.css"));
+
+    const issues = await checkStylesheets(root, []);
+    expect(issues.some((issue) => issue.current === "#c0ffee")).toBe(false);
+    expect(issues.some((issue) => issue.file === "src/keep.css" && issue.current === "#123456")).toBe(true);
   });
 });
 

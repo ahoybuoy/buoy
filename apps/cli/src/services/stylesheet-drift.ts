@@ -7,8 +7,8 @@
  * flagged it. This runs the same per-line rules (mcp/file-check.ts) over
  * stylesheets and groups the results per file.
  */
-import { readFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
+import { readContainedFile } from "../scan/containment.js";
 import { glob } from "glob";
 import { minimatch } from "minimatch";
 import type { DesignToken, DriftSignal } from "@buoy-design/core";
@@ -76,7 +76,13 @@ export async function checkStylesheets(
   for (const file of files) {
     let content: string;
     try {
-      content = await readFile(resolve(projectRoot, file), "utf-8");
+      const contained = await readContainedFile(
+        projectRoot,
+        resolve(projectRoot, file),
+        "utf-8",
+      );
+      if (contained === null) continue;
+      content = contained;
     } catch {
       continue;
     }

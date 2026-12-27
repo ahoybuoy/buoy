@@ -1,6 +1,6 @@
 // apps/cli/src/scan/__tests__/designmd-integration.test.ts
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ScanOrchestrator } from "../orchestrator.js";
@@ -193,6 +193,39 @@ describe("DESIGN.md scanner integration", () => {
       ).toBe(false);
     } finally {
       rmSync(noDesignDir, { recursive: true, force: true });
+    }
+  });
+
+  it("ignores a DESIGN.md symlink that resolves outside the project root", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "buoy-designmd-out-"));
+    const project = mkdtempSync(join(tmpdir(), "buoy-designmd-link-"));
+    try {
+      mkdirSync(join(project, "src"), { recursive: true });
+      writeFileSync(
+        join(project, "src", "tokens.css"),
+        `:root {\n  --color-from-css: #aaaaaa;\n}\n`,
+      );
+      writeFileSync(
+        join(outside, "DESIGN.md"),
+        `---
+name: Leaked
+colors:
+  leaked-secret: "#abcdef"
+---
+`,
+      );
+      symlinkSync(join(outside, "DESIGN.md"), join(project, "DESIGN.md"));
+
+      const orchestrator = new ScanOrchestrator(minimalConfig, project);
+      const result = await orchestrator.scan({ sources: ["tokens"] });
+      expect(result.tokens.some((t) => t.name === "leaked-secret")).toBe(false);
+      expect(
+        (result as typeof result & { designMdApplied?: boolean })
+          .designMdApplied,
+      ).toBe(false);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+      rmSync(project, { recursive: true, force: true });
     }
   });
 });
