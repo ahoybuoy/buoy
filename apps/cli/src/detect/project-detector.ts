@@ -905,10 +905,10 @@ export class ProjectDetector {
       maxDepth: 8,
     };
     let scurry: Glob<typeof options>['scurry'] | undefined;
-    for (const [dir, group] of groups) {
-      // The token rules use literal filenames or simple suffix globs.
-      const names = [...group].map(pattern => posix.basename(pattern));
-      const scan = new Glob(posix.join(dir, `@(${names.join('|')})`), { ...options, scurry });
+    for (const group of groups.values()) {
+      // Preserve literal lookups (e.g. tailwind.config.js) in directories
+      // where the process can access a known file but cannot list entries.
+      const scan = new Glob([...group], { ...options, scurry });
       scurry = scan.scurry;
       const files = (await scan.walk()).sort();
       for (const pattern of group) {

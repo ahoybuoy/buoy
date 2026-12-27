@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -62,6 +62,26 @@ describe('project file discovery', () => {
       ['plain.css', 'CSS variables (1 tokens)'], ['many.scss', 'SCSS variables (5 tokens)'],
     ]);
   });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'keeps literal token lookups in searchable directories without read permission',
+    async () => {
+      put('tailwind.config.js');
+      put('theme/index.ts');
+      const theme = join(root, 'theme');
+      try {
+        chmodSync(theme, 0o100);
+        const inTheme = await new ProjectDetector(root).detect();
+        expect(inTheme.tokens.map(t => t.path)).toContain('theme/index.ts');
+        chmodSync(root, 0o100);
+        const inRoot = await new ProjectDetector(root).detect();
+        expect(inRoot.tokens.map(t => t.path)).toContain('tailwind.config.js');
+      } finally {
+        chmodSync(root, 0o700);
+        chmodSync(theme, 0o700);
+      }
+    },
+  );
 
   it('does not let an explicit tokens symlink add matches to the broader recursive rule', async () => {
     put('z-shared/tokens.json');
