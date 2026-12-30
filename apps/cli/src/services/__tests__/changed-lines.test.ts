@@ -46,6 +46,79 @@ describe("addedLinesFromDiff", () => {
 });
 
 describe("changed lines in a real repository", () => {
+  it("distinguishes an unchanged tracked file from an untracked file and an unborn HEAD", () => {
+    const { dir, git } = repo();
+    const path = join(dir, "one.css");
+    writeFileSync(path, "a {}\n");
+    git("add", "one.css");
+    expect(fileChangedLines(dir, path)).toBeNull();
+    git("commit", "-q", "-m", "init");
+    expect(fileChangedLines(dir, path)).toEqual(new Set());
+    git("rm", "-q", "--cached", "one.css");
+    expect(fileChangedLines(dir, path)).toBeNull();
+  });
+
+  it("uses a differently named upstream when there is no default branch", () => {
+    const { dir, git } = repo();
+    git("branch", "-m", "feature");
+    writeFileSync(join(dir, "a.css"), "a {}\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    git("branch", "releases/feature");
+    git("branch", "--set-upstream-to=releases/feature");
+    writeFileSync(join(dir, "a.css"), "a {}\nb {}\n");
+    git("commit", "-qam", "edit");
+    expect(branchChangedLines(dir)?.get("a.css")).toEqual(new Set([2]));
+  });
+
+  it.each(["diff.mnemonicPrefix", "diff.noPrefix"])("keeps the file and line numbers with %s", (option) => {
+    const { dir, git } = repo();
+    git("config", option, "true");
+    mkdirSync(join(dir, "b"));
+    const path = join(dir, "b", "button.css");
+    writeFileSync(path, "a {}\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    writeFileSync(path, "a {}\nb {}\n");
+    git("add", ".");
+    expect(fileChangedLines(dir, path)).toEqual(new Set([2]));
+    expect(fileChangedLines(dir, "./b/button.css")).toEqual(new Set([2]));
+    expect(stagedChangedLines(dir)?.get("b/button.css")).toEqual(new Set([2]));
+    expect(branchChangedLines(dir)?.get("b/button.css")).toEqual(new Set([2]));
+  });
+
+  it("treats a bracketed route as a literal filename even when a matching tracked file exists", () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, "a.css"), "a {}\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    writeFileSync(join(dir, "[a].css"), "b {}\n");
+    expect(fileChangedLines(dir, "[a].css")).toBeNull();
+  });
+
+  it("does not let a tag named main hide a branch edit", () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, "a.css"), "a {}\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    git("checkout", "-q", "-b", "feature");
+    writeFileSync(join(dir, "a.css"), "a {}\nb {}\n");
+    git("commit", "-qam", "edit");
+    git("tag", "main");
+    expect(branchChangedLines(dir)?.get("a.css")).toEqual(new Set([2]));
+  });
+
+  it("keeps the branch diff when HEAD is detached", () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, "a.css"), "a {}\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    git("checkout", "-q", "--detach");
+    writeFileSync(join(dir, "a.css"), "a {}\nb {}\n");
+    git("commit", "-qam", "edit");
+    expect(branchChangedLines(dir)?.get("a.css")).toEqual(new Set([2]));
+  });
+
   it("finds staged hunks and unstaged edits against HEAD", () => {
     const { dir, git } = repo();
     writeFileSync(join(dir, "a.css"), ".a {\n  color: #111111;\n}\n");

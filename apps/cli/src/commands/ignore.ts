@@ -454,13 +454,19 @@ export function createIgnoreCommand(): Command {
   return cmd;
 }
 
-/** Would git ignore a new file at this path? Null outside a git repository. */
-function gitIgnores(projectRoot: string, path: string): boolean | null {
+/** Ask once for the ignored paths. Exit 1 means none, other errors mean unknown. */
+function ignoredCaches(projectRoot: string): Set<string> | null {
+  const paths = BUOY_LOCAL_FILES.map((file) => `.buoy/${file}`);
   try {
-    execFileSync("git", ["check-ignore", "-q", "--no-index", path], { cwd: projectRoot, stdio: "ignore" });
-    return true;
+    const ignored = execFileSync("git", ["check-ignore", "--no-index", "--stdin", "-z"], {
+      cwd: projectRoot,
+      input: paths.join("\0") + "\0",
+      encoding: "utf8",
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    return new Set(ignored.split("\0"));
   } catch (err) {
-    return (err as { status?: number }).status === 1 ? false : null;
+    return (err as { status?: number }).status === 1 ? new Set() : null;
   }
 }
 
@@ -471,9 +477,9 @@ function gitIgnores(projectRoot: string, path: string): boolean | null {
  */
 export function ignoreListTip(projectRoot: string): string {
   const tip = "Tip: commit .buoy/ignore.json to share it with your team.";
-  const answers = BUOY_LOCAL_FILES.map((file) => ({ file, ignored: gitIgnores(projectRoot, `.buoy/${file}`) }));
-  if (answers.some((a) => a.ignored === null)) return tip;
-  const left = answers.filter((a) => !a.ignored).map((a) => a.file);
+  const ignored = ignoredCaches(projectRoot);
+  if (!ignored) return tip;
+  const left = BUOY_LOCAL_FILES.filter((file) => !ignored.has(`.buoy/${file}`));
   if (left.length === 0) return tip.replace(/\.$/, " (Buoy's caches in .buoy/ are git-ignored).");
   return `${tip} .buoy/.gitignore does not cover ${left.join(", ")}: add them so this machine's caches stay out of git.`;
 }

@@ -24,11 +24,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Share the compiler state within this job. Each package writes its
+      # own .tsbuildinfo, already listed in the Turbo build outputs.
       - name: Build
-        run: pnpm build
+        run: pnpm build -- --incremental --tsBuildInfoFile .tsbuildinfo
 
       - name: Typecheck
-        run: pnpm typecheck
+        run: pnpm typecheck -- --incremental --tsBuildInfoFile .tsbuildinfo
 
       - name: Test
         run: pnpm test
