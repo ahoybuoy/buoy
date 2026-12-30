@@ -56,6 +56,7 @@ export {
   normalizeTokenName,
   tokensMatch,
   fixedValueTokens,
+  suggestableTokens,
   isDesignValueLiteral,
   designValueTokens,
   tokenValueKey,

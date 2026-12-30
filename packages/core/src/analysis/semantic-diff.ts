@@ -23,6 +23,8 @@ import {
 import {
   TokenSuggestionService,
   tokenSuggestionKey,
+  sizeNeighbors,
+  propertySizeFamily,
   type TokenSuggestion,
 } from "./token-suggestions.js";
 import { stringSimilarity as calcStringSimilarity } from "./string-utils.js";
@@ -645,7 +647,9 @@ export class SemanticDiffEngine {
     // the same unit as affectedFiles and countHardcodedValues.
     const written = (h: (typeof hardcoded)[number]) => 1 + (h.alsoAt?.length ?? 0);
     const colorCount = hardcoded.filter((h) => h.type === "color").reduce((n, h) => n + written(h), 0);
-    const spacingCount = hardcoded.filter((h) => h.type === "spacing" || h.type === "fontSize").reduce((n, h) => n + written(h), 0);
+    const isSize = (h: (typeof hardcoded)[number]) =>
+      h.type === "spacing" || h.type === "fontSize" || (h.type === "border" && propertySizeFamily(h.property) === "radius");
+    const spacingCount = hardcoded.filter(isSize).reduce((n, h) => n + written(h), 0);
 
     const tokenSuggestions = options.availableTokens
       ? this.generateTokenSuggestions(hardcoded, options.availableTokens)
@@ -693,7 +697,7 @@ export class SemanticDiffEngine {
     }
 
     if (spacingCount > 0) {
-      const spacingValues = hardcoded.filter((h) => h.type === "spacing" || h.type === "fontSize");
+      const spacingValues = hardcoded.filter(isSize);
       const suggestions: string[] = [];
       const tokenReplacements: string[] = [];
       const nearMisses: string[] = [];
@@ -704,7 +708,20 @@ export class SemanticDiffEngine {
         const best = suggs?.[0];
         const exact = best && best.confidence >= EXACT_MATCH ? best.suggestedToken : undefined;
         if (exact) tokenReplacements.push(`${sv.value} → ${exact}`);
-        else if (best && best.confidence >= 0.9) nearMisses.push(`${sv.value} is close to ${best.suggestedToken} but not the same value`);
+        else {
+          const family = sv.type === "fontSize" ? "typography" : propertySizeFamily(sv.property) === "radius" ? "radius" : "spacing";
+          const neighbors = options.availableTokens ? sizeNeighbors(sv.value, options.availableTokens, family) : [];
+          if (neighbors.length === 2) {
+            nearMisses.push(
+              `${sv.value} sits between ${neighbors.map((n) => `${n.suggestedToken} (${n.tokenValue})`).join(" and ")}; not the same value`,
+            );
+          } else if (neighbors.length === 1) {
+            const only = neighbors[0]!;
+            nearMisses.push(`${sv.value} is close to ${only.suggestedToken} (${only.tokenValue}) but not the same value`);
+          } else if (best && best.confidence >= 0.9) {
+            nearMisses.push(`${sv.value} is close to ${best.suggestedToken} but not the same value`);
+          }
+        }
         values.push(...valueEntries(sv, exact));
       }
 

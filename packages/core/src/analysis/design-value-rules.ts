@@ -173,7 +173,7 @@ export function isDesignDeclaration(property: string, value: string): boolean {
   if (COLOR_LITERAL.test(v)) return true;
   if (NOT_A_LITERAL.test(v) || CSS_KEYWORD.test(v)) return false;
   if (/^-?(0|0?\.5|1)(px)?$/.test(v)) return false; // resets and hairlines
-  if (/radius/.test(prop) && PILL_RADIUS.test(v)) return false;
+  if ((/radius/.test(prop) || prop === "rounded") && PILL_RADIUS.test(v)) return false;
   // 400 and 700 are the numeric spellings of the `normal` and `bold` keywords.
   if (prop === "font-weight" && /^(400|700)$/.test(v)) return false;
   return true;

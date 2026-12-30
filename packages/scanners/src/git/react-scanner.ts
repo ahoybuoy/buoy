@@ -82,6 +82,32 @@ const STYLE_PROPERTIES: Record<string, HardcodedValue["type"]> = {
   border: "border",
   borderWidth: "border",
   borderRadius: "border",
+  outline: "border",
+};
+
+/** Mantine / Chakra style-prop shorthands written as JSX attributes. */
+const STYLE_PROP_ALIASES: Record<string, HardcodedValue["type"]> = {
+  c: "color",
+  bg: "color",
+  bd: "border",
+  p: "spacing",
+  px: "spacing",
+  py: "spacing",
+  pt: "spacing",
+  pr: "spacing",
+  pb: "spacing",
+  pl: "spacing",
+  m: "spacing",
+  mx: "spacing",
+  my: "spacing",
+  mt: "spacing",
+  mr: "spacing",
+  mb: "spacing",
+  ml: "spacing",
+  gap: "spacing",
+  fz: "fontSize",
+  radius: "border",
+  rounded: "border",
 };
 
 export interface ReactScannerConfig extends ScannerConfig {
@@ -603,10 +629,64 @@ export class ReactComponentScanner extends SignalAwareScanner<
       }
     }
 
+    // Status maps (`const DOT = { online: '#16a34a' }`) sit outside the
+    // component body; attach their colours to the component that reads them.
+    this.attachModuleColorMaps(components, sourceFile, signalCollector);
+
     // Add this file's signals to the aggregator
     this.addSignals(relativePath, signalCollector.getEmitter());
 
     return components;
+  }
+
+  private attachModuleColorMaps(
+    components: Component[],
+    sourceFile: ts.SourceFile,
+    signalCollector?: ScannerSignalCollector,
+  ): void {
+    const maps = new Map<string, HardcodedValue[]>();
+    for (const statement of sourceFile.statements) {
+      if (!ts.isVariableStatement(statement) || this.hasIgnoreComment(statement, sourceFile)) continue;
+      for (const decl of statement.declarationList.declarations) {
+        const literal = decl.initializer ? objectLiteral(decl.initializer) : null;
+        if (!ts.isIdentifier(decl.name) || !literal) continue;
+        const values: HardcodedValue[] = [];
+        for (const prop of literal.properties) {
+          if (!ts.isPropertyAssignment(prop) || this.hasIgnoreComment(prop, sourceFile)) continue;
+          for (const lit of literalValues(prop.initializer, sourceFile)) {
+            if (!this.isHardcodedColor(lit.value)) continue;
+            values.push({
+              type: "color",
+              value: lit.value,
+              property: prop.name.getText(sourceFile),
+              location: `line ${lit.line}`,
+            });
+          }
+        }
+        if (values.length > 0) maps.set(decl.name.text, values);
+      }
+    }
+    if (maps.size === 0) return;
+    const used = new Set<string>();
+    for (const component of components) {
+      const node = componentNode(sourceFile, component.name);
+      if (!node || this.hasIgnoreComment(node, sourceFile)) continue;
+      const extra: HardcodedValue[] = [];
+      for (const [name, values] of maps) {
+        if (!referencesIdentifier(node, name)) continue;
+        used.add(name);
+        extra.push(...values);
+      }
+      if (extra.length === 0) continue;
+      component.metadata.hardcodedValues = groupRepeats([...(component.metadata.hardcodedValues ?? []), ...extra]);
+    }
+    // Emit only after a component that is not ignored actually reads the map.
+    for (const name of used) {
+      for (const value of maps.get(name) ?? []) {
+        const line = Number(/(\d+)/.exec(value.location)?.[1] ?? 1);
+        signalCollector?.collectFromValue(value.value, "color", line);
+      }
+    }
   }
 
   /**
@@ -1256,42 +1336,73 @@ export class ReactComponentScanner extends SignalAwareScanner<
           hardcoded.push(...styleValues);
         }
 
-        // Direct color/size props like color="#fff" or size={16}
+        // Direct color/size props like color="#fff" or size={16}. Short
+        // Mantine/Chakra aliases (c, p, fz, radius) apply only in files that
+        // import those libraries, so a custom `p` prop is left alone.
+        const styleSystem = /@mantine\/|@chakra-ui\//.test(sourceFile.text);
+        const shortAlias = STYLE_PROP_ALIASES[attrName];
+        const aliasType = shortAlias && (attrName === "bg" || styleSystem) ? shortAlias : undefined;
+        let handledAlias = false;
         if (
-          ["color", "bg", "backgroundColor", "fill", "stroke"].includes(
-            attrName,
-          )
+          aliasType ||
+          ["color", "backgroundColor", "fill", "stroke"].includes(attrName)
         ) {
-          for (const { value, line } of this.getJsxAttributeValues(n, sourceFile)) {
-            if (!this.isHardcodedColor(value)) continue;
+          handledAlias = true;
+          const valueType = aliasType ?? "color";
+          const signalProperty = SIGNAL_PROPERTY[attrName] ?? attrName;
+          for (const lit of this.getJsxAttributeValues(n, sourceFile)) {
+            const value = lit.numeric && valueType !== "color" ? `${lit.value}px` : lit.value;
+            if (valueType !== "color" && isZeroLength(value)) continue;
+            // `bd="1px solid #fafaf8"` is a border shorthand: the colour sits
+            // inside the string, the same way `border` does in a style object.
+            if (valueType === "border" && !isWholeColor(value) && !this.isHardcodedSpacing(value)) {
+              for (const color of colorsInValue(value)) {
+                hardcoded.push({
+                  type: "color",
+                  value: color,
+                  property: attrName,
+                  location: `line ${lit.line}`,
+                  elements: [elementId],
+                });
+                signalCollector?.collectFromValue(color, signalProperty, lit.line);
+              }
+              continue;
+            }
+            if (valueType === "color") {
+              if (!this.isHardcodedColor(value)) continue;
+            } else if (valueType === "border") {
+              if (!this.isHardcodedSpacing(value) && !this.isHardcodedColor(value)) continue;
+            } else if (!this.isHardcodedSpacing(value)) {
+              continue;
+            }
             hardcoded.push({
-              type: "color",
+              type: valueType === "border" && this.isHardcodedSpacing(value) ? "border" : valueType === "border" ? "color" : valueType,
               value,
               property: attrName,
-              location: `line ${line}`,
+              location: `line ${lit.line}`,
               elements: [elementId],
             });
-            // Emit signal for hardcoded color
-            signalCollector?.collectFromValue(value, attrName, line);
+            signalCollector?.collectFromValue(value, signalProperty, lit.line);
           }
         }
 
-        // Size props
+        // Size props. Skip names the alias branch already recorded.
         if (
+          !handledAlias &&
           ["size", "width", "height", "padding", "margin", "gap"].includes(
             attrName,
           )
         ) {
-          for (const { value, line } of this.getJsxAttributeValues(n, sourceFile)) {
+          for (const lit of this.getJsxAttributeValues(n, sourceFile)) {
+            const value = lit.numeric ? `${lit.value}px` : lit.value;
             if (!this.isHardcodedSpacing(value)) continue;
             hardcoded.push({
               type: "spacing",
               value,
               property: attrName,
-              location: `line ${line}`,
+              location: `line ${lit.line}`,
             });
-            // Emit signal for hardcoded spacing
-            signalCollector?.collectFromValue(value, attrName, line);
+            signalCollector?.collectFromValue(value, attrName, lit.line);
           }
         }
       }
@@ -1322,17 +1433,46 @@ export class ReactComponentScanner extends SignalAwareScanner<
 
           if (valueType && prop.initializer) {
             // Every value the expression can take: ternary and &&/|| branches, template parts.
-            for (const { value, line } of literalValues(prop.initializer, sourceFile)) {
+            for (const lit of literalValues(prop.initializer, sourceFile)) {
+              const value = lit.numeric && (valueType === "spacing" || valueType === "fontSize" || valueType === "border")
+                ? `${lit.value}px`
+                : lit.value;
+              if (valueType !== "color" && valueType !== "shadow" && isZeroLength(value)) continue;
+              // Shorthand values (`2px solid #fafaf8`) carry a colour the
+              // whole-string check would miss.
+              if ((valueType === "border" || valueType === "shadow") && !isWholeColor(value)) {
+                for (const color of colorsInValue(value)) {
+                  values.push({
+                    type: "color",
+                    value: color,
+                    property: propName,
+                    location: `line ${lit.line}`,
+                    ...(elementId ? { elements: [elementId] } : {}),
+                  });
+                  signalCollector?.collectFromValue(color, propName, lit.line);
+                }
+              }
+              if (valueType === "border" && /radius/i.test(propName)) {
+                if (!this.isHardcodedSpacing(value)) continue;
+                values.push({
+                  type: "border",
+                  value,
+                  property: propName,
+                  location: `line ${lit.line}`,
+                  ...(elementId ? { elements: [elementId] } : {}),
+                });
+                signalCollector?.collectFromValue(value, propName, lit.line);
+                continue;
+              }
               if (!this.isHardcodedValue(value, valueType)) continue;
               values.push({
                 type: valueType,
                 value,
                 property: propName,
-                location: `line ${line}`,
+                location: `line ${lit.line}`,
                 ...(elementId ? { elements: [elementId] } : {}),
               });
-              // Emit signal for the hardcoded value
-              signalCollector?.collectFromValue(value, propName, line);
+              signalCollector?.collectFromValue(value, propName, lit.line);
             }
           }
         }
@@ -1434,4 +1574,143 @@ export class ReactComponentScanner extends SignalAwareScanner<
       FONT_SIZE_PATTERNS.some((p) => p.test(value))
     );
   }
+}
+
+const SIGNAL_PROPERTY: Record<string, string> = {
+  c: "color",
+  bg: "backgroundColor",
+  bd: "border",
+  fz: "fontSize",
+  radius: "borderRadius",
+  rounded: "borderRadius",
+  p: "padding",
+  px: "padding",
+  py: "padding",
+  pt: "paddingTop",
+  pr: "paddingRight",
+  pb: "paddingBottom",
+  pl: "paddingLeft",
+  m: "margin",
+  mx: "margin",
+  my: "margin",
+  mt: "marginTop",
+  mr: "marginRight",
+  mb: "marginBottom",
+  ml: "marginLeft",
+};
+
+function isZeroLength(value: string): boolean {
+  return /^-?0(?:\.0+)?(?:px|rem|em)?$/.test(value.trim());
+}
+
+function isWholeColor(value: string): boolean {
+  return /^(#[0-9a-fA-F]{3,8}|rgba?\([^)]*\)|hsla?\([^)]*\)|oklch\([^)]*\))$/i.test(value.trim());
+}
+
+/** Hex / functional colours written inside a shorthand (`2px solid #fff`). */
+function colorsInValue(value: string): string[] {
+  if (isWholeColor(value)) return [];
+  // A token reference, including its fallback (`var(--border, #fff)`), is not
+  // a hardcoded colour. Nested functions such as `rgba(var(--rgb), 0.1)` are
+  // not colours either.
+  const colors: string[] = [];
+  // Judge colour functions on the original text. Stripping `var(...)` first
+  // turns `rgba(var(--shadow-rgb), 0.1)` into `rgba( , 0.1)`.
+  const fn = /\b(?:rgba?|hsla?|oklch)\(/gi;
+  let found: RegExpExecArray | null;
+  while ((found = fn.exec(value)) !== null) {
+    const end = closingParen(value, found.index + found[0].length - 1);
+    if (end < 0) continue;
+    const call = value.slice(found.index, end + 1);
+    if (/\bvar\s*\(/i.test(call)) {
+      fn.lastIndex = end + 1;
+      continue;
+    }
+    colors.push(call);
+    fn.lastIndex = end + 1;
+  }
+  const withoutTokens = stripCalls(value, /^(?:var|url)$/i);
+  const hex = /#[0-9a-fA-F]{3,8}\b/g;
+  for (const match of withoutTokens.matchAll(hex)) colors.push(match[0]!);
+  return colors;
+}
+
+function stripCalls(value: string, names: RegExp): string {
+  let out = "";
+  for (let i = 0; i < value.length; i++) {
+    const rest = value.slice(i);
+    const call = /^([a-z-]+)\(/i.exec(rest);
+    if (call && names.test(call[1]!)) {
+      const end = closingParen(value, i + call[0].length - 1);
+      if (end < 0) break;
+      out += " ";
+      i = end;
+      continue;
+    }
+    out += value[i];
+  }
+  return out;
+}
+
+function closingParen(value: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < value.length; i++) {
+    if (value[i] === "(") depth++;
+    else if (value[i] === ")") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function componentNode(sourceFile: ts.SourceFile, name: string): ts.Node | undefined {
+  for (const statement of sourceFile.statements) {
+    if (ts.isFunctionDeclaration(statement) && statement.name?.text === name) return statement;
+    if (ts.isVariableStatement(statement)) {
+      for (const decl of statement.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name) && decl.name.text === name) return statement;
+      }
+    }
+  }
+  return undefined;
+}
+
+function objectLiteral(expression: ts.Expression): ts.ObjectLiteralExpression | null {
+  let current: ts.Expression = expression;
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isSatisfiesExpression(current) ||
+    ts.isTypeAssertionExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return ts.isObjectLiteralExpression(current) ? current : null;
+}
+
+function referencesIdentifier(node: ts.Node, name: string): boolean {
+  let found = false;
+  const visit = (n: ts.Node) => {
+    if (found) return;
+    if (ts.isIdentifier(n) && n.text === name && isValueReference(n)) found = true;
+    ts.forEachChild(n, visit);
+  };
+  visit(node);
+  return found;
+}
+
+/** True when `name` is read as a value, not written as a prop, property, or binding. */
+function isValueReference(node: ts.Identifier): boolean {
+  const parent = node.parent;
+  if (ts.isVariableDeclaration(parent) && parent.name === node) return false;
+  if (ts.isParameter(parent) && parent.name === node) return false;
+  if (ts.isJsxAttribute(parent) && parent.name === node) return false;
+  if (ts.isPropertyAccessExpression(parent) && parent.name === node) return false;
+  if (ts.isPropertyAssignment(parent) && parent.name === node) return false;
+  if (ts.isPropertySignature(parent) && parent.name === node) return false;
+  if (ts.isPropertyDeclaration(parent) && parent.name === node) return false;
+  if (ts.isBindingElement(parent) && parent.name === node) return false;
+  if (ts.isFunctionDeclaration(parent) && parent.name === node) return false;
+  return true;
 }

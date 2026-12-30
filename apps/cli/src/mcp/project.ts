@@ -14,7 +14,7 @@ import { DriftAnalysisService } from "../services/drift-analysis.js";
 import { filterScannableFiles } from "../commands/check.js";
 import { applyFileIgnoreRules, checkFiles } from "./file-check.js";
 import type { DesignToken, DriftSignal } from "@buoy-design/core";
-import { canonicalColor } from "@buoy-design/core";
+import { canonicalColor, compareTokenPreference, resolveTokenAliases } from "@buoy-design/core";
 
 export interface ProjectContext {
   config: BuoyConfig;
@@ -100,9 +100,11 @@ function comparableValue(value: string): string {
 
 export function findTokensByValue(tokens: DesignToken[], value: string, category?: string): TokenSummary[] {
   const wanted = comparableValue(value);
+  tokens = resolveTokenAliases(tokens);
   return tokens
     .filter((t) => !category || t.category === category)
     .filter((t) => comparableValue(formatTokenValue(t)) === wanted)
+    .sort(compareTokenPreference)
     .map(summarizeToken);
 }
 

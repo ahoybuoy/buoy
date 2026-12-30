@@ -6,6 +6,7 @@ import { parseDesignMd, designMdToTokens } from "@buoy-design/core";
 import type { ScanCache } from "@buoy-design/scanners";
 import type { BuoyConfig, SourcesConfig } from "../config/schema.js";
 import { withCssVariableAliases } from "./token-aliases.js";
+import { resolveTokenAliases } from "@buoy-design/core";
 import { assessTokenReach, tokenPaths, type UnloadedTokenFile } from "./token-reach.js";
 import { minimatch } from "minimatch";
 
@@ -382,6 +383,7 @@ export class ScanOrchestrator {
 
     // tokens.css_variables: give JSON token paths their CSS variable twins so
     // fixes and MCP answers name something a stylesheet can resolve.
+    result.tokens = resolveTokenAliases(result.tokens);
     result.tokens = withCssVariableAliases(result.tokens, this.config.sources?.tokens?.cssVariables ?? this.config.sources?.tokens?.css_variables ?? this.config.tokens?.css_variables ?? this.config.tokens?.cssVariables);
 
     if (sourcesToScan.includes("tokens")) {

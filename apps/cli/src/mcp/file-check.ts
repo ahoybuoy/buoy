@@ -11,7 +11,7 @@ import { minimatch } from "minimatch";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import type { DesignToken } from "@buoy-design/core";
-import { fixedValueTokens } from "@buoy-design/core";
+import { resolveTokenAliases, sizeNeighbors, suggestableTokens, compareTokenPreference, TokenSuggestionService } from "@buoy-design/core";
 import {
   extractBorderWidthSignals,
   extractColorSignals,
@@ -30,6 +30,7 @@ import {
   extractZIndexSignals,
   collectArbitraryClasses,
   collectJsxDeclaredValues,
+  rewriteArbitraryClassWithVar,
   type RawSignal,
   type SignalContext,
 } from "@buoy-design/scanners";
@@ -166,6 +167,11 @@ export function jsxNumberValue(
 
 const COLOR_VALUE = /^(#[0-9a-f]{3,8}|(rgba?|hsla?|oklch|oklab|lab|lch|hwb)\([^)]*\))$/i;
 
+/** Object keys that hold navigation or identity, not a colour. Spread props (`{ href: '#…' }`) land here too. */
+const NON_COLOR_KEYS = new Set([
+  "href", "to", "src", "srcSet", "srcset", "action", "cite", "poster", "formAction", "ping", "id", "key", "htmlFor", "name", "type", "rel", "target",
+]);
+
 /** Which extractor and CSS property a Tailwind arbitrary class stands for. Null when it is not a design value. */
 export function arbitraryClassRoute(fullClass: string): { extractor: Extractor; property: string; value: string } | null {
   if (!isTailwindDesignValue(fullClass)) return null;
@@ -288,19 +294,28 @@ function extractJsxSignals(content: string, path: string, lines: readonly string
   for (const found of collectJsxDeclaredValues(content, path)) {
     // Own keys only: `constructor: ...` or `toString: ...` must not reach Object.prototype.
     const extractor = Object.hasOwn(table, found.property) ? table[found.property] : undefined;
-    if (!extractor) continue;
+    // A colour literal on any other key (a status map: `online: '#16a34a'`) is
+    // still a hardcoded colour.
+    // Object keys only: a status map (`online: '#16a34a'`). JSX attributes
+    // such as `href="#abc"` are not colours.
+    const colorLiteral = !extractor && !found.attribute && !NON_COLOR_KEYS.has(found.property) && /^(#[0-9a-f]{3,8}|rgba?\(|hsla?\()/i.test(found.value);
+    if (!extractor && !colorLiteral) continue;
     if (isSvgPaintProperty(found.property)) continue;
-    const value = found.numeric ? jsxNumberValue(found.property, found.value, extractor, { ...found, ...numberContext }) : found.value;
+    const value = extractor
+      ? (found.numeric ? jsxNumberValue(found.property, found.value, extractor, { ...found, ...numberContext }) : found.value)
+      : found.value;
     if (value === null || value === "") continue;
-    if (!isDesignDeclaration(found.property, value)) continue;
+    if (!colorLiteral && !isDesignDeclaration(found.property, value)) continue;
     if (judge(found.line, found.property, value, lines)) continue;
-    signals.push(...route(extractor, value, path, found.line, found.property, ctx));
+    signals.push(...route(extractor ?? "color", value, path, found.line, found.property, ctx));
   }
   for (const found of collectArbitraryClasses(content, path)) {
     const routed = arbitraryClassRoute(found.fullClass);
     if (!routed) continue;
     if (lineIntent(lines, found.line - 1, { fullClass: found.fullClass })) continue;
-    signals.push(...route(routed.extractor, routed.value, path, found.line, routed.property, ctx));
+    for (const signal of route(routed.extractor, routed.value, path, found.line, routed.property, ctx)) {
+      signals.push({ ...signal, metadata: { ...signal.metadata, fullClass: found.fullClass } });
+    }
   }
   return signals.sort((a, b) => a.location.line - b.location.line);
 }
@@ -314,6 +329,8 @@ export interface FileIssue {
   current: string;
   suggested?: string;
   tokenSuggestions?: string[];
+  /** Tailwind class the literal came from, when the value was an arbitrary utility. */
+  fullClass?: string;
   /** The exact line rewrite, when the swap is unambiguous; agents apply it as-is. */
   edit?: LineEdit;
 }
@@ -336,13 +353,44 @@ export function lineEdit(issue: FileIssue, lineText: string | undefined): LineEd
   const isSass = /\.(scss|sass)$/i.test(issue.file);
   if (token.startsWith("$") && !isSass) return null;
   if (!token.startsWith("var(") && !token.startsWith("$")) return null;
+  // An arbitrary class has to stay a class Tailwind can compile. Replacing
+  // only the literal turns `text-[17px]` into `text-[var(--x)]`, which
+  // Tailwind reads as a colour.
+  if (issue.fullClass && token.startsWith("var(")) {
+    const rewritten = rewriteArbitraryClassWithVar(issue.fullClass, token);
+    if (!rewritten) return null;
+    const occurrences = lineText.split(issue.fullClass).length - 1;
+    if (occurrences !== 1) return null;
+    return { line: issue.line, before: lineText, after: lineText.replace(issue.fullClass, rewritten) };
+  }
   const occurrences = lineText.split(issue.current).length - 1;
   if (occurrences !== 1) return null;
   return { line: issue.line, before: lineText, after: lineText.replace(issue.current, token) };
 }
 
-function tokenRef(token: { name: string }): string {
-  return token.name.startsWith("--") ? `var(${token.name})` : token.name;
+function tokenRef(token: { name: string; aliases?: string[] }, all: DesignToken[] = []): string {
+  if (token.name.startsWith("--")) return `var(${token.name})`;
+  const css = all.find((t) => t.name.startsWith("--") && (t.aliases ?? []).includes(token.name));
+  if (css) return `var(${css.name})`;
+  const aliased = (token.aliases ?? []).find((name) => name.startsWith("--"));
+  return aliased ? `var(${aliased})` : token.name;
+}
+
+function neighborNote(signalType: string, value: string, tokens: DesignToken[]): string | undefined {
+  const family =
+    signalType === "radius-value" ? "radius"
+    : signalType === "font-size" ? "typography"
+    : signalType === "spacing-value" ? "spacing"
+    : undefined;
+  if (!family) {
+    if (signalType !== "color-value") return undefined;
+    const close = new TokenSuggestionService().findColorTokenSuggestions(value, tokens, 1)[0];
+    if (!close || close.confidence >= 0.999) return undefined;
+    return `close to ${close.suggestedToken}, not the same value`;
+  }
+  const neighbors = sizeNeighbors(value, tokens, family);
+  if (neighbors.length === 0) return undefined;
+  return `close to ${neighbors.map((n) => n.suggestedToken).join(" and ")}, not the same value`;
 }
 
 /**
@@ -367,22 +415,32 @@ function isUnitlessLineHeight(s: RawSignal): boolean {
 export function issuesFromSignals(signals: RawSignal[], allTokens: DesignToken[]): FileIssue[] {
   // Same rule as the cloud's suggestion builder: a token that changes value
   // (a dark theme, a media query) is never offered for a fixed literal.
-  const tokens = fixedValueTokens(allTokens);
+  const tokens = suggestableTokens(resolveTokenAliases(allTokens)).sort(compareTokenPreference);
   const seen = new Set<string>();
   const issues: FileIssue[] = [];
   for (const s of signals) {
     const current = String(s.value);
-    const key = `${s.location.path}:${s.location.line}:${s.type}:${current}`;
+    const fullClass = typeof (s.metadata as { fullClass?: unknown } | undefined)?.fullClass === "string"
+      ? (s.metadata as { fullClass: string }).fullClass
+      : undefined;
+    const key = `${s.location.path}:${s.location.line}:${s.type}:${current}:${fullClass ?? ""}`;
     if (seen.has(key)) continue;
     seen.add(key);
     const category = SIGNAL_CATEGORY[s.type];
-    const matches = findTokensByValue(sameKindTokens(tokens, s.type), current, category);
+    const matches = findTokensByValue(sameKindTokens(tokens, s.type), current, category)
+      .sort((a, b) => {
+        const tokenA = tokens.find((t) => t.name === a.name);
+        const tokenB = tokens.find((t) => t.name === b.name);
+        return tokenA && tokenB ? compareTokenPreference(tokenA, tokenB) : a.name.localeCompare(b.name);
+      });
     const first = matches[0];
     // A unitless line height (1.5) scales with the font size and is almost
     // always a deliberate type decision. Name it only when a token holds the
     // same value, so there is a fix to point to; otherwise stay quiet.
     if (!first && isUnitlessLineHeight(s)) continue;
     const label = s.type.replace(/-value$/, "").replace(/-/g, " ");
+    const suggested = first ? tokenRef(tokens.find((t) => t.name === first.name) ?? { name: first.name, aliases: [] }, tokens) : undefined;
+    const neighbors = !first ? neighborNote(s.type, current, tokens) : undefined;
     issues.push({
       file: s.location.path,
       line: s.location.line,
@@ -390,9 +448,12 @@ export function issuesFromSignals(signals: RawSignal[], allTokens: DesignToken[]
       severity: first ? "warning" : "info",
       message: first
         ? `Hardcoded ${label} ${current} has a token: ${first.name}`
-        : `Hardcoded ${label} ${current} (no matching token)`,
+        : neighbors
+          ? `Hardcoded ${label} ${current} (${neighbors})`
+          : `Hardcoded ${label} ${current} (no matching token)`,
       current,
-      ...(first ? { suggested: tokenRef(first), tokenSuggestions: matches.map(tokenRef) } : {}),
+      ...(fullClass ? { fullClass } : {}),
+      ...(first ? { suggested, tokenSuggestions: matches.map((m) => tokenRef(tokens.find((t) => t.name === m.name) ?? { name: m.name, aliases: [] }, tokens)) } : {}),
     });
   }
   return issues;

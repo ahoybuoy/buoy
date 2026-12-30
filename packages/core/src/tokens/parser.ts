@@ -291,6 +291,12 @@ function mapTypeToCategory(type: string | undefined, name: string, rawValue: unk
  * Parse raw value into TokenValue
  */
 function parseTokenValue(rawValue: string | number | JsonObject, category: TokenCategory): TokenValue {
+  // Keep `{group.token}` aliases intact. Lowercasing or coercing them to 0px
+  // happens before alias resolution and leaves the reference unresolved.
+  if (typeof rawValue === 'string' && /^\{[^}]+\}$/.test(rawValue.trim())) {
+    return { type: 'raw', value: rawValue.trim() };
+  }
+
   if (category === 'color') {
     const hex = typeof rawValue === 'string' ? rawValue : '#000000';
     return {

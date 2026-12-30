@@ -490,6 +490,8 @@ export async function findTokenFiles(projectRoot: string): Promise<string[]> {
     '**/design-tokens.json',
     '**/.tokens.json',
     '**/style-dictionary/**/*.json',
+    // DTCG token folders (Clementine: packages/tokens/src/primitives.json)
+    '**/tokens/**/*.json',
 
     // Tailwind config (extract theme)
     'tailwind.config.js',
@@ -595,7 +597,13 @@ export async function findTokenFiles(projectRoot: string): Promise<string[]> {
   // Deduplicate. Libraries copied into the repo (Font Awesome, CKEditor's
   // sample under assets/vendor/) and minified bundles are not the project's
   // tokens; they filled Lambgoat's type scale with --fa-font-duotone-thin.
-  return [...new Set(found)].filter((file) => !isVendoredPath(file));
+  return [...new Set(found)].filter((file) => !isVendoredPath(file) && !isNonTokenJson(file));
+}
+
+/** A tokens-folder JSON glob also matches package manifests and TS configs. */
+function isNonTokenJson(file: string): boolean {
+  const base = file.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+  return base === "package.json" || base === "package-lock.json" || base === "tsconfig.json" || /^tsconfig\..+\.json$/.test(base);
 }
 
 /**

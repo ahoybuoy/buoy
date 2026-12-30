@@ -26,7 +26,13 @@ export function withCssVariableAliases(tokens: DesignToken[], convention?: CssVa
     const name = cssVariableFor(token.name, convention);
     if (!name || known.has(name.toLowerCase())) continue;
     known.add(name.toLowerCase());
-    aliases.push({ ...token, id: `${token.id}:css-var`, name, aliases: [...(token.aliases ?? []), token.name] });
+    aliases.push({
+      ...token,
+      id: `${token.id}:css-var`,
+      name,
+      aliases: [...(token.aliases ?? []), token.name],
+      metadata: { ...token.metadata, generatedCssVariable: true },
+    });
   }
   return aliases.length ? [...tokens, ...aliases] : tokens;
 }
