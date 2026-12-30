@@ -112,6 +112,18 @@ describe("M2: size neighbours stay near the value", () => {
   });
 });
 
+describe("file-scoped alias targets", () => {
+  it("resolves an alias against the token in the same file", () => {
+    const light = token("color.base", { type: "color", hex: "#ffffff" }, "color", { id: "json:tokens/a-light.json:color.base", source: { type: "json", path: "tokens/a-light.json" } });
+    const lightAlias = token("action.primary", { type: "raw", value: "{color.base}" }, "color", { id: "json:tokens/a-light.json:action.primary", source: { type: "json", path: "tokens/a-light.json" } });
+    const dark = token("color.base", { type: "color", hex: "#000000" }, "color", { id: "json:tokens/b-dark.json:color.base", source: { type: "json", path: "tokens/b-dark.json" } });
+    const darkAlias = token("action.primary", { type: "raw", value: "{color.base}" }, "color", { id: "json:tokens/b-dark.json:action.primary", source: { type: "json", path: "tokens/b-dark.json" } });
+    const resolved = resolveTokenAliases([light, lightAlias, dark, darkAlias]);
+    expect(resolved.find((t) => t.id === lightAlias.id)?.value).toEqual({ type: "color", hex: "#ffffff" });
+    expect(resolved.find((t) => t.id === darkAlias.id)?.value).toEqual({ type: "color", hex: "#000000" });
+  });
+});
+
 describe("pill radius exemption includes rounded", () => {
   it("drops rounded={9999} and keeps rounded={5}", () => {
     expect(isDesignDeclaration("rounded", "9999px")).toBe(false);

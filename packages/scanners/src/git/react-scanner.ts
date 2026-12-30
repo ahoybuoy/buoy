@@ -675,7 +675,7 @@ export class ReactComponentScanner extends SignalAwareScanner<
       for (const [name, values] of maps) {
         if (!referencesIdentifier(node, name)) continue;
         used.add(name);
-        extra.push(...values);
+        extra.push(...values.map((value) => ({ ...value })));
       }
       if (extra.length === 0) continue;
       component.metadata.hardcodedValues = groupRepeats([...(component.metadata.hardcodedValues ?? []), ...extra]);
@@ -1616,23 +1616,38 @@ function colorsInValue(value: string): string[] {
   const colors: string[] = [];
   // Judge colour functions on the original text. Stripping `var(...)` first
   // turns `rgba(var(--shadow-rgb), 0.1)` into `rgba( , 0.1)`.
+  const withoutTokens = stripCalls(value, /^(?:var|url)$/i);
   const fn = /\b(?:rgba?|hsla?|oklch)\(/gi;
   let found: RegExpExecArray | null;
+  // Search the original text so `rgba(var(--rgb), 0.1)` still contains `var`.
+  // Skip a colour that sits inside a `var()` fallback or a `url()`.
   while ((found = fn.exec(value)) !== null) {
     const end = closingParen(value, found.index + found[0].length - 1);
     if (end < 0) continue;
     const call = value.slice(found.index, end + 1);
-    if (/\bvar\s*\(/i.test(call)) {
+    if (/\bvar\s*\(/i.test(call) || insideTokenCall(value, found.index)) {
       fn.lastIndex = end + 1;
       continue;
     }
     colors.push(call);
     fn.lastIndex = end + 1;
   }
-  const withoutTokens = stripCalls(value, /^(?:var|url)$/i);
   const hex = /#[0-9a-fA-F]{3,8}\b/g;
   for (const match of withoutTokens.matchAll(hex)) colors.push(match[0]!);
   return colors;
+}
+
+function insideTokenCall(value: string, index: number): boolean {
+  const opener = /\b(?:var|url)\s*\(/gi;
+  let found: RegExpExecArray | null;
+  while ((found = opener.exec(value)) !== null) {
+    const open = found.index + found[0].length - 1;
+    const end = closingParen(value, open);
+    if (end < 0) return false;
+    if (index > open && index < end) return true;
+    opener.lastIndex = end + 1;
+  }
+  return false;
 }
 
 function stripCalls(value: string, names: RegExp): string {
@@ -1693,11 +1708,54 @@ function referencesIdentifier(node: ts.Node, name: string): boolean {
   let found = false;
   const visit = (n: ts.Node) => {
     if (found) return;
-    if (ts.isIdentifier(n) && n.text === name && isValueReference(n)) found = true;
+    if (ts.isIdentifier(n) && n.text === name && isValueReference(n) && !shadowedInside(n, node) && usedAsStyle(n, node)) found = true;
     ts.forEachChild(n, visit);
   };
   visit(node);
   return found;
+}
+
+/** A parameter or local `const DOT` hides the module map of the same name. */
+function shadowedInside(id: ts.Identifier, boundary: ts.Node): boolean {
+  let current: ts.Node | undefined = id.parent;
+  while (current) {
+    if (declaresBinding(current, id.text)) return true;
+    if (current === boundary) return false;
+    current = current.parent;
+  }
+  return false;
+}
+
+function declaresBinding(node: ts.Node, name: string): boolean {
+  if (ts.isFunctionLike(node)) {
+    return node.parameters.some((parameter) => bindingHas(parameter.name, name));
+  }
+  if (ts.isBlock(node) || ts.isSourceFile(node) || ts.isModuleBlock(node)) {
+    return node.statements.some((statement) =>
+      ts.isVariableStatement(statement) && statement.declarationList.declarations.some((decl) => bindingHas(decl.name, name)),
+    );
+  }
+  return false;
+}
+
+function bindingHas(binding: ts.BindingName, name: string): boolean {
+  if (ts.isIdentifier(binding)) return binding.text === name;
+  return binding.elements.some((element) => !ts.isOmittedExpression(element) && bindingHas(element.name, name));
+}
+
+const STYLE_USE = new Set([
+  "style", "sx", "color", "background", "backgroundColor", "borderColor", "fill", "stroke",
+  "c", "bg", "bd", "border", "outline", "boxShadow",
+]);
+
+/** Map colours count only when they style something, not when they are rendered as text. */
+function usedAsStyle(id: ts.Identifier, boundary: ts.Node): boolean {
+  let current: ts.Node | undefined = id.parent;
+  while (current && current !== boundary) {
+    if (ts.isJsxAttribute(current) && ts.isIdentifier(current.name) && STYLE_USE.has(current.name.text)) return true;
+    current = current.parent;
+  }
+  return false;
 }
 
 /** True when `name` is read as a value, not written as a prop, property, or binding. */

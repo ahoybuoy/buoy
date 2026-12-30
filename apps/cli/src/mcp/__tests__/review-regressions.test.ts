@@ -47,6 +47,20 @@ describe("spread navigation props are not colours", () => {
   });
 });
 
+describe("theme-varying CSS variables stay out of edits", () => {
+  it("does not rewrite a fixed colour to a variable that changes by file", () => {
+    const src = `export const A = () => <span className="bg-[#ffffff]" />;`;
+    const tokens = [
+      { ...token("surface", { type: "color", hex: "#ffffff" }, "color"), aliases: ["--surface"] },
+      { ...token("--surface", { type: "color", hex: "#ffffff" }, "color"), id: "--surface-light" },
+      { ...token("--surface", { type: "color", hex: "#000000" }, "color"), id: "--surface-dark" },
+    ];
+    const issues = issuesFromSignals(extractFileSignals(src, "src/A.tsx"), tokens);
+    const edit = issues[0] ? lineEdit(issues[0], src) : null;
+    expect(edit?.after ?? "").not.toContain("var(--surface)");
+  });
+});
+
 describe("M7: zero-config discovery skips manifests", () => {
   it("does not return package.json or tsconfig.json from a tokens folder", async () => {
     const root = mkdtempSync(join(tmpdir(), "buoy-m7-"));

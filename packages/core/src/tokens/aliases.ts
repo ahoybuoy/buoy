@@ -30,9 +30,11 @@ function rawText(value: TokenValue): string | null {
 
 /** Tokens with aliases resolved. Unresolved aliases are left as written. */
 export function resolveTokenAliases<T extends DesignToken>(tokens: T[]): T[] {
-  const byName = new Map<string, T>();
+  const byName = new Map<string, T[]>();
   for (const token of tokens) {
-    if (!byName.has(token.name)) byName.set(token.name, token);
+    const list = byName.get(token.name) ?? [];
+    list.push(token);
+    byName.set(token.name, list);
   }
 
   const resolving = new Set<string>();
@@ -46,19 +48,19 @@ export function resolveTokenAliases<T extends DesignToken>(tokens: T[]): T[] {
       resolved.set(token.id, token);
       return token;
     }
-    if (resolving.has(token.name)) {
+    if (resolving.has(token.id)) {
       resolved.set(token.id, token);
       return token;
     }
-    resolving.add(token.name);
-    const target = byName.get(targetName);
+    resolving.add(token.id);
+    const target = aliasTargetToken(token, targetName, byName);
     if (!target) {
-      resolving.delete(token.name);
+      resolving.delete(token.id);
       resolved.set(token.id, token);
       return token;
     }
     const resolvedTarget = resolveOne(target);
-    resolving.delete(token.name);
+    resolving.delete(token.id);
     // A chain that never reaches a literal stays as written, including cycles.
     if (aliasTarget(resolvedTarget)) {
       resolved.set(token.id, token);
@@ -74,6 +76,19 @@ export function resolveTokenAliases<T extends DesignToken>(tokens: T[]): T[] {
   };
 
   return tokens.map(resolveOne);
+}
+
+function sourcePath(token: DesignToken): string {
+  return "path" in token.source ? token.source.path : "";
+}
+
+/** JSON names are file-scoped. Prefer the alias token's own file, and use another file only when that target is unique. */
+function aliasTargetToken<T extends DesignToken>(token: T, targetName: string, byName: Map<string, T[]>): T | undefined {
+  const candidates = byName.get(targetName) ?? [];
+  const local = candidates.filter((candidate) => sourcePath(candidate) === sourcePath(token));
+  if (local.length === 1) return local[0];
+  if (local.length > 1) return undefined;
+  return candidates.length === 1 ? candidates[0] : undefined;
 }
 
 /** Primitive palette steps (`color.green.6`, `--cds-color-green-6`, `--acme-color-green-6`), not semantic roles. */

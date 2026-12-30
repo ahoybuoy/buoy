@@ -84,6 +84,21 @@ describe("H4: semantic CSS variables and theme-varying tokens", () => {
     expect(described.tokenSuggestions.join("\n")).toContain("--border-width-thick");
   });
 
+  it("matches a colour type hint and keeps a shadow colour hint", () => {
+    expect(suggest("bg-[color:#123456]", "color", "color:#123456", [
+      { name: "--brand", category: "color", value: { type: "color", hex: "#123456" } },
+    ])).toContain("bg-[var(--brand)]");
+    expect(suggest("shadow-[#112233]", "color", "#112233", [
+      { name: "--color-x", category: "color", value: { type: "color", hex: "#112233" } },
+    ])).toBe("shadow-[#112233] → shadow-[color:var(--color-x)]");
+  });
+
+  it("does not use a line-height token for font size or tracking", () => {
+    const tokens = [{ name: "--line-height-body", category: "typography", value: { type: "raw", value: "17px" } }];
+    expect(suggest("text-[17px]", "typography", "17px", tokens)).not.toContain("line-height");
+    expect(suggest("tracking-[17px]", "typography", "17px", tokens)).not.toContain("line-height");
+  });
+
   it("withholds a CSS variable defined differently in two files", () => {
     const text = suggest("bg-[#ffffff]", "color", "#ffffff", [
       { name: "--surface", category: "color", value: { type: "color", hex: "#ffffff" } },

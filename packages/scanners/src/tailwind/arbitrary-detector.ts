@@ -1213,7 +1213,7 @@ function tailwindFixClass(
   const parts = arbitraryParts(value.fullClass);
   if (!parts) return null;
   const exactOptions = { themeColors: options.themeColors, themeSizes: options.themeSizes, replaced: options.replaced };
-  const hex = normalizeHexColor(parts.value);
+  const hex = normalizeHexColor(parts.value.replace(/^(color|length|size|number|percentage):/, ""));
   if (hex && options.themeColors?.has(hex)) {
     const themed = exactTailwindClass(value.fullClass, exactOptions);
     if (themed) return themed;
@@ -1228,7 +1228,7 @@ function tailwindFixClass(
   const varying = varyingTokenNames(available);
   const tokens = available.filter((token) => tokenIsFixed(token, varying));
   const build = (name: string) =>
-    `${parts.prefix}${parts.important}${parts.negative}${parts.utility}-[${lengthHint(parts.utility, parts.value) ? "length:" : ""}var(${name})]${parts.modifier}${parts.importantAfter}`;
+    `${parts.prefix}${parts.important}${parts.negative}${parts.utility}-[${typeHint(parts.utility, parts.value)}var(${name})]${parts.modifier}${parts.importantAfter}`;
 
   if (hex) {
     const matches = tokens.filter((t) => t.value.type === "color" && t.value.hex && normalizeHexColor(t.value.hex) === hex && cssName(t, tokens));
@@ -1255,7 +1255,7 @@ export function rewriteArbitraryClassWithVar(fullClass: string, cssVar: string):
   if (!parts) return null;
   const variable = cssVar.startsWith("var(") ? cssVar.slice(4, -1) : cssVar;
   if (!variable.startsWith("--")) return null;
-  return `${parts.prefix}${parts.important}${parts.negative}${parts.utility}-[${lengthHint(parts.utility, parts.value) ? "length:" : ""}var(${variable})]${parts.modifier}${parts.importantAfter}`;
+  return `${parts.prefix}${parts.important}${parts.negative}${parts.utility}-[${typeHint(parts.utility, parts.value)}var(${variable})]${parts.modifier}${parts.importantAfter}`;
 }
 
 function arbitraryParts(fullClass: string): { prefix: string; important: string; importantAfter: string; negative: string; utility: string; value: string; modifier: string } | null {
@@ -1319,6 +1319,13 @@ function asDesignToken(token: TailwindDesignToken): DesignToken {
   };
 }
 
+function typeHint(utility: string, value: string): string {
+  if (lengthHint(utility, value)) return "length:";
+  const bare = value.replace(/^color:/, "");
+  if ((utility === "shadow" || utility === "drop-shadow") && /^(#|rgb|hsl|oklch|oklab|lab|lch|hwb)/i.test(bare)) return "color:";
+  return "";
+}
+
 function lengthHint(utility: string, value: string): boolean {
   const bare = value.replace(/^(color|length|size|number|percentage):/, "");
   if (!/^-?(?:\d|\.\d)/.test(bare)) return false;
@@ -1326,10 +1333,11 @@ function lengthHint(utility: string, value: string): boolean {
     || /^(border|outline|ring|divide)(-|$)/.test(utility);
 }
 
-function lengthFamily(utility: string): "radius" | "font" | "leading" | "border" | "spacing" | null {
+function lengthFamily(utility: string): "radius" | "font" | "leading" | "tracking" | "border" | "spacing" | null {
   if (/^rounded/.test(utility)) return "radius";
   if (utility === "text") return "font";
-  if (utility === "leading" || utility === "tracking") return "leading";
+  if (utility === "leading") return "leading";
+  if (utility === "tracking") return "tracking";
   if (/^(border|outline|ring|divide)(-|$)/.test(utility)) return "border";
   if (/^(p|px|py|pt|pr|pb|pl|ps|pe|m|mx|my|mt|mr|mb|ml|ms|me|gap|gap-x|gap-y|space-x|space-y|inset|inset-x|inset-y|top|right|bottom|left|start|end|scroll-)/.test(utility)) {
     return "spacing";
@@ -1351,13 +1359,13 @@ function themeSizeHas(sizes: ThemeSizes | undefined, utility: string, px: number
 
 function tokenLengthPx(
   token: { name: string; category?: string; value: { type: string; value?: unknown; unit?: string } },
-  family: "radius" | "font" | "leading" | "border" | "spacing",
+  family: "radius" | "font" | "leading" | "tracking" | "border" | "spacing",
 ): number | null {
   const n = token.name.toLowerCase();
   if (family === "radius" && !/radius|rounded/.test(n)) return null;
-  if (family === "font" && !/font-?size|fontsize/.test(n) && token.category !== "typography") return null;
-  if (family === "leading" && !/line-?height|leading/.test(n) && token.category !== "typography") return null;
-  if (family === "leading" && /font-?size|fontsize/.test(n)) return null;
+  if (family === "font" && !/font-?size|fontsize/.test(n)) return null;
+  if (family === "leading" && !/line-?height|leading/.test(n)) return null;
+  if (family === "tracking" && !/letter-?spacing|tracking/.test(n)) return null;
   if (family === "border" && (/radius|rounded/.test(n) || !(/border|outline|ring|stroke/.test(n) || token.category === "border"))) return null;
   if (family === "spacing" && (/radius|rounded|font|border|outline|ring/.test(n) || token.category === "typography" || token.category === "border")) return null;
   if (token.value.type === "spacing" && typeof token.value.value === "number") {

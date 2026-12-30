@@ -92,6 +92,45 @@ export const Probe = () => (
   });
 });
 
+describe("module colour maps", () => {
+  it("ignores text uses, shadowed locals, and does not leak repeats across components", async () => {
+    const text = await scan(`
+const DOT = { online: '#16a34a' };
+export const Probe = () => <span>{DOT.online}</span>;
+`);
+    expect(text.values).toEqual([]);
+
+    const shadowed = await scan(`
+const DOT = { online: '#16a34a' };
+export const Probe = () => {
+  const DOT = { online: 'online' };
+  return <span style={{ background: DOT.online }} />;
+};
+`);
+    expect(shadowed.values).toEqual([]);
+
+    vol.fromJSON({
+      "/project/src/Probe.tsx": `
+const DOT = { online: '#16a34a' };
+const OTHER = { online: '#16a34a' };
+export const A = () => <span style={{ background: DOT.online, color: OTHER.online }} />;
+export const B = () => <span style={{ background: DOT.online }} />;
+`,
+    });
+    const scanner = new ReactComponentScanner({ projectRoot: "/project", include: ["src/**/*.tsx"] });
+    const result = await scanner.scan();
+    const b = result.items.find((c) => c.name === "B")!;
+    expect(b.metadata.hardcodedValues?.[0]?.alsoAt ?? []).toEqual([]);
+  });
+
+  it("does not flag an rgb fallback inside var()", async () => {
+    const { values } = await scan(`
+export const Probe = () => <div style={{ border: '1px solid var(--border, rgb(255, 255, 255))' }} />;
+`);
+    expect(values.map((v) => v.value)).not.toContain("rgb(255, 255, 255)");
+  });
+});
+
 describe("unresolved aliases stay raw", () => {
   it("stores a missing colour alias as raw, matching parseTokenFile", async () => {
     vol.fromJSON({

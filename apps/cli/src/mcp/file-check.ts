@@ -372,7 +372,7 @@ function tokenRef(token: { name: string; aliases?: string[] }, all: DesignToken[
   if (token.name.startsWith("--")) return `var(${token.name})`;
   const css = all.find((t) => t.name.startsWith("--") && (t.aliases ?? []).includes(token.name));
   if (css) return `var(${css.name})`;
-  const aliased = (token.aliases ?? []).find((name) => name.startsWith("--"));
+  const aliased = (token.aliases ?? []).find((name) => name.startsWith("--") && all.some((candidate) => candidate.name === name));
   return aliased ? `var(${aliased})` : token.name;
 }
 
