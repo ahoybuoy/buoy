@@ -14,12 +14,13 @@ function parseDimension(
 function makeBaseToken(
   name: string,
   category: DesignToken["category"],
+  sourcePath: string,
 ): Omit<DesignToken, "value"> {
   return {
     id: `designmd:${category}:${name}`,
     name,
     category,
-    source: { type: "css", path: "DESIGN.md" },
+    source: { type: "css", path: sourcePath },
     aliases: [],
     usedBy: [],
     metadata: {},
@@ -36,12 +37,15 @@ function makeBaseToken(
  * Note: rounded values are mapped to category "other" with `value: { type: "raw" }`
  * because there is no `radius`/`rounded` category in the existing token schema.
  */
-export function designMdToTokens(ds: DesignMdSystem): DesignToken[] {
+export function designMdToTokens(
+  ds: DesignMdSystem,
+  sourcePath = "DESIGN.md",
+): DesignToken[] {
   const out: DesignToken[] = [];
 
   for (const [name, hex] of Object.entries(ds.colors ?? {})) {
     out.push({
-      ...makeBaseToken(name, "color"),
+      ...makeBaseToken(name, "color", sourcePath),
       value: { type: "color", hex: String(hex) },
     });
   }
@@ -50,14 +54,14 @@ export function designMdToTokens(ds: DesignMdSystem): DesignToken[] {
     const dim = parseDimension(String(raw));
     if (!dim) continue;
     out.push({
-      ...makeBaseToken(name, "spacing"),
+      ...makeBaseToken(name, "spacing", sourcePath),
       value: { type: "spacing", value: dim.value, unit: dim.unit },
     });
   }
 
   for (const [name, raw] of Object.entries(ds.rounded ?? {})) {
     out.push({
-      ...makeBaseToken(name, "other"),
+      ...makeBaseToken(name, "other", sourcePath),
       value: { type: "raw", value: String(raw) },
     });
   }

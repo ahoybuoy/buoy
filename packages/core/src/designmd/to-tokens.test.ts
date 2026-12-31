@@ -16,6 +16,12 @@ describe("designMdToTokens", () => {
     expect(primary?.source).toEqual({ type: "css", path: "DESIGN.md" });
   });
 
+  it("records a custom source path when one is provided", () => {
+    const ds: DesignMdSystem = { colors: { primary: "#1a1c1e" } };
+    const tokens = designMdToTokens(ds, "docs/DESIGN.md");
+    expect(tokens[0]?.source).toEqual({ type: "css", path: "docs/DESIGN.md" });
+  });
+
   it("projects spacing strings to DesignToken[] with category 'spacing'", () => {
     const ds: DesignMdSystem = {
       spacing: { md: "16px", lg: "24px" },

@@ -1,7 +1,7 @@
 /**
  * Design context for one file, sized for an agent's prompt.
  *
- * A full token list (or a DESIGN.md) costs thousands of tokens on every
+ * A full token list (or a DESIGN.md / docs/DESIGN.md) costs thousands of tokens on every
  * request and gets lost in long prompts. An agent about to edit a file only
  * needs what that file touches: the tokens already used there and next to
  * it, the scale steps for the kinds of values it contains, the components it
